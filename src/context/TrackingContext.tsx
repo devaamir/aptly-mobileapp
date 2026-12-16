@@ -1,5 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
+
+const TRACKING_ENABLED = Platform.OS !== 'web';
 import { trackAppointment, TrackData } from '../services/api';
 
 interface TrackingContextType {
@@ -27,13 +29,14 @@ export const TrackingProvider = ({ children }: { children: React.ReactNode }) =>
   const [trackData, setTrackData] = useState<TrackData | null>(null);
   const stopRef = useRef<(() => void) | null>(null);
 
+  // One stream at a time. No reconnect here: react-native-sse already retries the
+  // same stream (every 5s) after an error or when the server closes it. The old 3s
+  // reconnect opened a second stream on top, and its stale `trackingId` check kept
+  // reconnecting even after tracking had stopped.
   const connect = useCallback((id: string) => {
     stopRef.current?.();
-    stopRef.current = trackAppointment(id, setTrackData, () => {
-      // Auto-reconnect after 3s on error
-      setTimeout(() => { if (trackingId === id) connect(id); }, 3000);
-    });
-  }, [trackingId]);
+    stopRef.current = trackAppointment(id, setTrackData);
+  }, []);
 
   useEffect(() => {
     if (!trackingId) { stopRef.current?.(); stopRef.current = null; setTrackData(null); return; }
@@ -51,7 +54,11 @@ export const TrackingProvider = ({ children }: { children: React.ReactNode }) =>
     return () => sub.remove();
   }, [trackingId, connect]);
 
-  const startTracking = useCallback((id: string) => setTrackingId(id), []);
+  // The web app doesn't show the live queue (the Home banner is mobile-only), so it
+  // never opens the /appointments/:id/track stream. Screens get null tracking data.
+  const startTracking = useCallback((id: string) => {
+    if (TRACKING_ENABLED) setTrackingId(id);
+  }, []);
   const stopTracking = useCallback(() => setTrackingId(null), []);
 
   // ongoing = currently being served, pending = waiting in queue

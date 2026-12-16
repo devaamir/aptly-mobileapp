@@ -13,7 +13,9 @@ import { SIZE } from '../themes/sizes';
 import ArrowRight from '../assets/icons/arrow-right.svg';
 import { useTracking } from '../context/TrackingContext';
 
-type Status = 'Upcoming' | 'Completed' | 'Cancelled' | 'Live';
+/** NotStarted = today, past start time, doctor not started. Ended = clinic pressed Stop today. */
+export type AppointmentCardStatus = 'Upcoming' | 'Completed' | 'Cancelled' | 'Live' | 'NotStarted' | 'Ended';
+type Status = AppointmentCardStatus;
 
 type Props = {
   doctor: string;
@@ -30,6 +32,8 @@ type Props = {
 const statusColors: Record<Status, { bg: string; dot: string }> = {
   Live: { bg: colors.successLight, dot: colors.successDot },
   Upcoming: { bg: colors.primaryLight, dot: colors.primary },
+  NotStarted: { bg: colors.warningLight, dot: colors.warningDot },
+  Ended: { bg: colors.backgroundGrey, dot: colors.textMuted },
   Completed: { bg: colors.successLight, dot: colors.successDot },
   Cancelled: { bg: colors.cancelledBg, dot: colors.cancelledDot },
 };
@@ -55,7 +59,7 @@ export default function AppointmentCard({
         <View style={styles.statusBadge}>
           <View style={[styles.statusDot, { backgroundColor: s.dot }]} />
           <Text allowFontScaling={false} style={styles.statusText}>
-            {status}
+            {status === 'NotStarted' ? 'Starting Shortly' : status === 'Ended' ? 'Session ended' : status}
           </Text>
         </View>
         <ArrowRight width={SIZE(18)} height={SIZE(18)} />
@@ -155,8 +159,19 @@ export default function AppointmentCard({
           </View>
         </View>
       )}
-      {status === 'Upcoming' && (
-        <View style={[styles.tokenCard, { backgroundColor: colors.tokenBg }]}>
+      {(status === 'Upcoming' || status === 'NotStarted' || status === 'Ended') && (
+        <View
+          style={[
+            styles.tokenCard,
+            {
+              backgroundColor:
+                status === 'Ended'
+                  ? colors.backgroundGrey
+                  : status === 'NotStarted'
+                  ? colors.upcomingCardBg
+                  : colors.tokenBg,
+            },
+          ]}>
           <Text allowFontScaling={false} style={styles.tokenLabel}>
             Your Token
           </Text>

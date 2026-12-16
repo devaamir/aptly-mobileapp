@@ -13,9 +13,17 @@ import type {
   Appointment,
   Schedule,
   Patient,
+  NextSession,
+  FilterMetadata,
+  AvailabilityOption,
+  FilterGroup,
 } from '../types/api.types';
 
 export type {
+  NextSession,
+  FilterMetadata,
+  AvailabilityOption,
+  FilterGroup,
   SendOtpResponse,
   VerifyOtpResponse,
   CreatePatientResponse,
@@ -31,6 +39,7 @@ export type {
 };
 
 // const baseURL = 'https://aptly-server.onrender.com/api'; // dev
+// const baseURL = 'http://localhost:8000/api'; // dev
 const baseURL = 'https://api.aptly.care/api'; // prod
 export const IS_DEV = baseURL.includes('onrender.com');
 
@@ -132,7 +141,10 @@ api.interceptors.response.use(
         if (!refreshToken) {
           if (IS_DEV)
             console.log('[Token] No refresh token found — cannot refresh');
-          onSessionExpired?.();
+          // Guest (never logged in): just fail this request. Only a real
+          // session (one that had an access token) should force a logout.
+          const accessToken = await AsyncStorage.getItem('accessToken');
+          if (accessToken) onSessionExpired?.();
           throw error?.response?.data || error;
         }
 
@@ -242,7 +254,7 @@ export const getDoctorSchedule = (
   id: string,
   date: string,
   medicalCenterId?: string,
-): Promise<{ success: boolean; data: Schedule[] }> =>
+): Promise<{ success: boolean; data: Schedule[]; isOnLeave?: boolean }> =>
   api.get(`/doctors/${id}/schedule`, {
     params: { date, ...(medicalCenterId ? { medicalCenterId } : {}) },
   });
@@ -252,28 +264,55 @@ export const getMedicalSystems = (): Promise<{
   data: MedicalSystem[];
 }> => api.get('/metadata/medical-systems');
 
+/** Shared query params for GET /doctors and GET /clinics. */
+export type ListFilters = {
+  specialtyId?: string;
+  search?: string;
+  latitude?: number;
+  longitude?: number;
+  radius?: number;
+  medicalSystemId?: string;
+  /** Match any of these (sent as a comma list). New backend only. */
+  specialtyIds?: string[];
+  medicalSystemIds?: string[];
+  /** Keys from GET /metadata/filters, e.g. ['tomorrow', 'evening']. New backend only. */
+  availability?: string[];
+  /** Default (omitted) = availability ranking. New backend only. */
+  sort?: 'distance' | 'name';
+};
+
+function appendListFilters(params: URLSearchParams, filters?: ListFilters) {
+  if (!filters) return;
+  Object.entries(filters).forEach(([k, v]) => {
+    if (v === undefined || v === null) return;
+    if (Array.isArray(v)) {
+      if (v.length) params.append(k, v.join(','));
+    } else {
+      params.append(k, String(v));
+    }
+  });
+}
+
+/**
+ * Availability filter options + groups (new backend only; 404 on the old one).
+ * Order is the display order. No auth.
+ */
+export const getFilterMetadata = (): Promise<{
+  success: boolean;
+  data: FilterMetadata;
+}> => api.get('/metadata/filters');
+
 // Doctors
 export const getDoctors = (
   page = 1,
   limit = 20,
-  filters?: {
-    specialtyId?: string;
-    search?: string;
-    latitude?: number;
-    longitude?: number;
-    radius?: number;
-    medicalSystemId?: string;
-  },
+  filters?: ListFilters,
 ): Promise<{ success: boolean; data: Doctor[]; pagination: Pagination }> => {
   const params = new URLSearchParams({
     page: String(page),
     limit: String(limit),
   });
-  if (filters) {
-    Object.entries(filters).forEach(
-      ([k, v]) => v !== undefined && params.append(k, String(v)),
-    );
-  }
+  appendListFilters(params, filters);
   return api.get(`/doctors?${params.toString()}`);
 };
 
@@ -285,24 +324,13 @@ export const getDoctor = (
 export const getClinics = (
   page = 1,
   limit = 20,
-  filters?: {
-    specialtyId?: string;
-    search?: string;
-    latitude?: number;
-    longitude?: number;
-    radius?: number;
-    medicalSystemId?: string;
-  },
+  filters?: ListFilters,
 ): Promise<{ success: boolean; data: Clinic[]; pagination: Pagination }> => {
   const params = new URLSearchParams({
     page: String(page),
     limit: String(limit),
   });
-  if (filters) {
-    Object.entries(filters).forEach(
-      ([k, v]) => v !== undefined && params.append(k, String(v)),
-    );
-  }
+  appendListFilters(params, filters);
   return api.get(`/clinics?${params.toString()}`);
 };
 
@@ -346,11 +374,20 @@ export const searchAll = (
   api.get(`/ui/search?q=${encodeURIComponent(q)}`);
 
 // Appointments
+export type AppointmentStatusFilter = 'pending' | 'completed' | 'cancelled';
+
 export const getAppointments = (
   page = 1,
   limit = 20,
-): Promise<{ success: boolean; data: Appointment[] }> =>
-  api.get(`/appointments?page=${page}&limit=${limit}`);
+  status?: AppointmentStatusFilter,
+): Promise<{
+  success: boolean;
+  data: Appointment[];
+  pagination?: Pagination;
+}> =>
+  api.get('/appointments', {
+    params: { page, limit, ...(status ? { status } : {}) },
+  });
 
 export const getAppointment = (
   id: string,
@@ -399,25 +436,29 @@ export function trackAppointment(
   onError?: (err: unknown) => void,
 ): () => void {
   let es: any = null;
+  // stop() can be called before the token is read; then never open the stream
+  let closed = false;
 
   AsyncStorage.getItem('accessToken').then(token => {
+    if (closed) return;
     const EventSource = require('react-native-sse').default;
     es = new EventSource(`${baseURL}/appointments/${id}/track`, {
       headers: { Authorization: `Bearer ${token}` },
     });
     es.addEventListener('message', (e: any) => {
-      console.log('[SSE] message:', e.data);
+      if (IS_DEV) console.log('[SSE] message:', e.data);
       try {
         onData(JSON.parse(e.data));
       } catch {}
     });
     es.addEventListener('error', (e: any) => {
-      console.log('[SSE] error:', e);
+      if (IS_DEV) console.log('[SSE] error:', e);
       onError?.(e);
     });
   });
 
   return () => {
+    closed = true;
     es?.close();
   };
 }

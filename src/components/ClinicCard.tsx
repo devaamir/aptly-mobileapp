@@ -20,6 +20,8 @@ type Props = {
   location: string;
   distance?: string;
   image?: string;
+  /** Clinic never closes (clinic.isOpen24Hours === true) → "24x7 Open" pill on the photo. */
+  open24Hours?: boolean;
   onPress?: () => void;
   style?: ViewStyle;
 };
@@ -31,6 +33,7 @@ export default function ClinicCard({
   location,
   distance = 'NA',
   image,
+  open24Hours,
   onPress,
   style,
 }: Props) {
@@ -40,12 +43,19 @@ export default function ClinicCard({
       activeOpacity={0.8}
       onPress={onPress}
     >
-      <Image
-        source={
-          image ? { uri: image } : require('../assets/images/aptly-logo2.png')
-        }
-        style={styles.image}
-      />
+      <View>
+        <Image
+          source={
+            image ? { uri: image } : require('../assets/images/aptly-logo2.png')
+          }
+          style={styles.image}
+        />
+        {open24Hours ? (
+          <View style={styles.open24Pill}>
+            <Text allowFontScaling={false} style={styles.open24Text}>24x7 Open</Text>
+          </View>
+        ) : null}
+      </View>
       <View style={styles.info}>
         <View style={styles.topRow}>
           <View style={styles.topRowLeft}>
@@ -99,6 +109,20 @@ const styles = StyleSheet.create({
     borderRadius: SIZE(10),
     backgroundColor: colors.backgroundLight,
     resizeMode: 'cover',
+  },
+  open24Pill: {
+    position: 'absolute',
+    top: SIZE(6),
+    left: SIZE(6),
+    backgroundColor: colors.white,
+    borderRadius: SIZE(20),
+    paddingHorizontal: SIZE(6),
+    paddingVertical: SIZE(2),
+  },
+  open24Text: {
+    fontFamily: 'Manrope-SemiBold',
+    fontSize: SIZE(10),
+    color: colors.successText,
   },
   info: {
     flex: 1,

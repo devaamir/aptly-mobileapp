@@ -23,6 +23,7 @@ import AppointmentDetailScreen from '../screens/AppointmentDetailScreen';
 import HospitalDetailScreen from '../screens/HospitalDetailScreen';
 import ClinicsScreen from '../screens/ClinicsScreen';
 import ShortBookingLinkScreen from '../screens/ShortBookingLinkScreen';
+import GetAppScreen from '../screens/GetAppScreen';
 import NoIndex from '../components/NoIndex';
 import { Doctor, Appointment } from '../services/api';
 import { MetadataProvider } from '../context/MetadataContext';
@@ -58,6 +59,8 @@ export type RootStackParamList = {
    */
   HospitalDetail: { id: string; name?: string; specialty?: string; location?: string };
   Clinics: undefined;
+  /** app.aptly.care/app: store redirect / Home when the app isn't installed */
+  GetApp: undefined;
 };
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
@@ -108,6 +111,8 @@ const linking = {
         },
       },
       Clinics: 'Clinics',
+      // Opens the mobile app when installed (App Links / universal links); this screen is the fallback
+      GetApp: 'app',
       Doctors: 'Doctors',
       specialst: 'specialst',
       SpecialstDetail: 'SpecialstDetail',
@@ -213,6 +218,7 @@ export default function Navigation() {
               <Stack.Screen name="AppointmentDetail" component={AppointmentDetailScreen} />
               <Stack.Screen name="HospitalDetail" component={HospitalDetailScreen} />
               <Stack.Screen name="Clinics" component={ClinicsScreen} />
+              <Stack.Screen name="GetApp" component={GetAppScreen} />
             </Stack.Navigator>
           </NavigationContainer>
         </LocationProvider>

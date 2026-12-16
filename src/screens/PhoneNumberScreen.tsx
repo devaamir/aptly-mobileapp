@@ -24,6 +24,7 @@ import ArrowRight from '../assets/icons/arrow-right-grey.svg';
 import ArrowRightWhite from '../assets/icons/arrow-right-white.svg';
 import colors from '../themes/colors';
 import { SIZE } from '../themes/sizes';
+import { clearLoginReturn } from '../utils/loginReturn';
 
 type RootStackParamList = {
   PhoneNumber: undefined;
@@ -98,6 +99,7 @@ export default function PhoneNumberScreen() {
           style={[styles.skipButton, isModal && styles.skipButtonModal]}
           onPress={async () => {
             await AsyncStorage.setItem('skipped', 'true');
+            clearLoginReturn();
             initLocation();
             navigation.navigate('Main');
           }}

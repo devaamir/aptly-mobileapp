@@ -40,6 +40,7 @@ import {
   getPatients,
   Patient,
 } from '../services/api';
+import { saveLoginReturn } from '../utils/loginReturn';
 
 const MENU_ITEMS: { section: string; items: string[] }[] = [];
 
@@ -56,12 +57,17 @@ export default function ProfileScreen() {
   const [addingMember, setAddingMember] = useState(false);
   const [patients, setPatients] = useState<Patient[]>([]);
 
+  // Guests have no patients: calling /patients would 401 (and used to bounce them to login)
   useFocusEffect(
     useCallback(() => {
+      if (!user) {
+        setPatients([]);
+        return;
+      }
       getPatients()
         .then(res => setPatients(res.data.filter(p => !!p.name)))
         .catch(() => {});
-    }, []),
+    }, [user]),
   );
 
   const handleAddMember = async () => {
@@ -189,20 +195,25 @@ export default function ProfileScreen() {
             </View>
             <ArrowRight width={SIZE(24)} height={SIZE(24)} />
           </TouchableOpacity>
-          <View style={styles.divider} />
-          <TouchableOpacity
-            style={styles.menuCard}
-            activeOpacity={0.7}
-            onPress={() => navigation.navigate('AccountSettings' as never)}
-          >
-            <View style={styles.menuLeft}>
-              <SettingsIcon width={SIZE(38)} height={SIZE(38)} />
-              <Text allowFontScaling={false} style={styles.menuText}>
-                Account Settings
-              </Text>
-            </View>
-            <ArrowRight width={SIZE(24)} height={SIZE(24)} />
-          </TouchableOpacity>
+          {/* Account Settings only has Delete Account: logged-in users only */}
+          {user && (
+            <>
+              <View style={styles.divider} />
+              <TouchableOpacity
+                style={styles.menuCard}
+                activeOpacity={0.7}
+                onPress={() => navigation.navigate('AccountSettings' as never)}
+              >
+                <View style={styles.menuLeft}>
+                  <SettingsIcon width={SIZE(38)} height={SIZE(38)} />
+                  <Text allowFontScaling={false} style={styles.menuText}>
+                    Account Settings
+                  </Text>
+                </View>
+                <ArrowRight width={SIZE(24)} height={SIZE(24)} />
+              </TouchableOpacity>
+            </>
+          )}
         </View>
 
         {/* Login / Logout */}
@@ -212,11 +223,15 @@ export default function ProfileScreen() {
             user ? styles.logoutBtnActive : styles.loginBtnActive,
           ]}
           activeOpacity={0.7}
-          onPress={() =>
-            user
-              ? setShowLogoutModal(true)
-              : navigation.navigate('PhoneNumber' as never)
-          }
+          onPress={() => {
+            if (user) {
+              setShowLogoutModal(true);
+              return;
+            }
+            // Back to Profile after OTP instead of Home
+            saveLoginReturn(navigation);
+            navigation.navigate('PhoneNumber' as never);
+          }}
         >
           {user && <LogoutIcon width={SIZE(18)} height={SIZE(18)} />}
           <Text

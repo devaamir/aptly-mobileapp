@@ -12,6 +12,7 @@ import { RootStackParamList } from '../navigations/Navigation';
 import colors from '../themes/colors';
 import { SIZE } from '../themes/sizes';
 import PrimaryButton from './PrimaryButton';
+import { saveLoginReturn } from '../utils/loginReturn';
 
 type Props = {
   visible: boolean;
@@ -26,6 +27,8 @@ export default function LoginModal({ visible, onClose, message = 'Please login t
 
   const handleLogin = () => {
     onClose();
+    // Come back to this screen after OTP instead of Home
+    saveLoginReturn(navigation);
     navigation.navigate('PhoneNumber');
   };
 

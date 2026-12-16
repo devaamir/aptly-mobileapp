@@ -24,7 +24,19 @@ const isStandalone = () => {
  * smart-banners. Hidden on desktop and inside the installed PWA. It stays
  * open; if the user closes it, it comes back after 10 seconds.
  */
-export default function AppPromoBanner() {
+type Props = {
+  /** Path to open in the app, e.g. `/c/<clinicId>`. Android opens the app there if installed. */
+  appPath?: string;
+};
+
+/**
+ * Android: an intent:// URL opens the installed app on `appPath` (App Link) and
+ * falls back to the Play Store when it isn't installed.
+ */
+const androidIntentUrl = (path: string) =>
+  `intent://app.aptly.care${path}#Intent;scheme=https;package=com.aptly.aptlycareapp;S.browser_fallback_url=${encodeURIComponent(PLAY_STORE_URL)};end`;
+
+export default function AppPromoBanner({ appPath }: Props = {}) {
   const { width } = useWindowDimensions();
   const [visible, setVisible] = useState(false);
   const [standalone, setStandalone] = useState(true);
@@ -52,7 +64,13 @@ export default function AppPromoBanner() {
   };
 
   const openStore = () => {
-    const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
+    const ua = navigator.userAgent;
+    const isIOS = /iPad|iPhone|iPod/.test(ua);
+    const isAndroid = /Android/i.test(ua);
+    if (isAndroid && appPath) {
+      window.location.href = androidIntentUrl(appPath);
+      return;
+    }
     Linking.openURL(isIOS ? APP_STORE_URL : PLAY_STORE_URL);
   };
 

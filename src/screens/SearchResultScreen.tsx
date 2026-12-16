@@ -20,6 +20,8 @@ import LocationSlashIcon from '../assets/icons/location-slash-icon.svg';
 import PrimaryButton from '../components/PrimaryButton';
 import { getDistance } from '../utils/getDistance';
 import { useMetadata } from '../context/MetadataContext';
+import { toListFilters } from '../utils/listFilters';
+import { getDoctorCardProps } from '../utils/schedule';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'SearchResult'>;
 
@@ -36,21 +38,44 @@ export default function SearchResultScreen({ navigation, route }: Props) {
   const [loading, setLoading] = useState(true);
   const [appliedFilters, setAppliedFilters] = useState<Record<string, string[]>>(initialFilters ?? EMPTY_FILTERS);
 
+  // Changes only when the params actually sent change (not when metadata arrays reload)
+  const listKey = JSON.stringify(toListFilters(appliedFilters, allSpecialties, medicalSystems));
+
   useEffect(() => {
     if (!location) { setLoading(false); setClinics([]); setDoctors([]); return; }
+    let cancelled = false;
     setLoading(true);
-    const specialtyId = allSpecialties.find(s => appliedFilters.specialties?.includes(s.name))?.id;
-    const medicalSystemId = medicalSystems.find(s => appliedFilters.type?.includes(s.name))?.id;
     const filters = {
+      ...toListFilters(appliedFilters, allSpecialties, medicalSystems),
       latitude: location.latitude, longitude: location.longitude, radius: distance,
-      ...(specialtyId ? { specialtyId } : {}),
-      ...(medicalSystemId ? { medicalSystemId } : {}),
     };
     const fetch = isDoctor
-      ? getDoctors(1, 20, filters).then(res => setDoctors(res.data))
-      : getClinics(1, 20, filters).then(res => setClinics(res.data));
-    fetch.catch(() => { }).finally(() => setLoading(false));
-  }, [location, distance, appliedFilters]);
+      ? getDoctors(1, 20, filters).then(res => { if (!cancelled) setDoctors(res.data); })
+      : getClinics(1, 20, filters).then(res => { if (!cancelled) setClinics(res.data); });
+    fetch.catch(() => { }).finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location, distance, listKey]);
+
+  const renderDoctorCard = (item: Doctor) => {
+    const card = getDoctorCardProps(item, location);
+    return (
+      <DoctorCard
+        name={item.name}
+        type={item.specialties[0]?.name ?? ''}
+        hospital={card.hospital}
+        clinicType={card.clinic?.type ?? ''}
+        experience={`${item.yearsOfExperience} yrs exp`}
+        image={item.profilePicture}
+        nextSchedule={card.nextSchedule}
+        todayEndedSession={card.todayEndedSession}
+        isOnLeave={card.isOnLeave}
+        distance={card.distance}
+        onPress={() => navigation.navigate('DoctorDetail', { doctorId: item.id })}
+        onBookPress={() => navigation.navigate('BookAppointment', { doctor: item, clinicId: card.clinicId })}
+      />
+    );
+  };
 
   return (
     <SafeAreaView style={styles.container}>
@@ -86,22 +111,14 @@ export default function SearchResultScreen({ navigation, route }: Props) {
           contentContainerStyle={styles.list}
           showsVerticalScrollIndicator={false}
           renderItem={({ item }) => isDoctor ? (
-            <DoctorCard
-              name={(item as Doctor).name}
-              type={(item as Doctor).specialties[0]?.name ?? ''}
-              hospital={(item as Doctor).medicalCenters[0]?.name ?? ''}
-              clinicType={(item as Doctor).medicalCenters[0]?.type ?? ''}
-              experience={`${(item as Doctor).yearsOfExperience} yrs exp`}
-              image={(item as Doctor).profilePicture}
-              onPress={() => navigation.navigate('DoctorDetail' as never, { doctorId: item.id } as never)}
-              onBookPress={() => navigation.navigate('BookAppointment' as never, { doctor: item } as never)}
-            />
+            renderDoctorCard(item as Doctor)
           ) : (
             <ClinicCard
               name={(item as Clinic).name}
               subType={(item as Clinic).specialties[0]?.name ?? (item as Clinic).type}
               location={`${(item as Clinic).district}, ${(item as Clinic).state}`}
               image={(item as Clinic).profilePicture}
+              open24Hours={(item as Clinic).isOpen24Hours === true}
               distance={location ? getDistance(location.latitude, location.longitude, (item as Clinic).latitude, (item as Clinic).longitude) : undefined}
               onPress={() => navigation.navigate('HospitalDetail', { id: (item as Clinic).id, name: (item as Clinic).name, specialty: (item as Clinic).specialties[0]?.name ?? '', location: (item as Clinic).address })}
               style={{ marginHorizontal: 0 }}

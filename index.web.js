@@ -3,6 +3,7 @@ import { createElement } from 'react';
 import { Alert } from 'react-native';
 import App from './App';
 import { startHeadDedupe } from './src/utils/dedupeHead';
+import { initQrFlowFromLocation } from './src/utils/qrFlow';
 
 // Polyfill Alert for web
 Alert.alert = (title, message, buttons) => {
@@ -24,6 +25,9 @@ if (typeof window !== 'undefined') {
 }
 
 startHeadDedupe();
+
+// Landing on a clinic QR / link (/c/<id>) keeps this tab in that clinic's booking flow
+initQrFlowFromLocation();
 
 const root = createRoot(document.getElementById('root'));
 root.render(createElement(App));

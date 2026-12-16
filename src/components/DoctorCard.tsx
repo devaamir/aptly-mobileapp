@@ -4,7 +4,8 @@ import colors from '../themes/colors';
 import { SIZE } from '../themes/sizes';
 import LocationIcon from '../assets/icons/location-icon.svg';
 import ArrowRight from '../assets/icons/arrow-right.svg';
-import type { Schedule } from '../types/api.types';
+import type { Schedule, TodayEndedSession } from '../types/api.types';
+import { formatSessionLabel, resolveSessionStatus } from '../utils/schedule';
 
 type Props = {
   name: string;
@@ -16,62 +17,46 @@ type Props = {
   location?: string;
   distance?: string;
   nextSchedule?: Schedule;
+  /** Set when a session already ended today (clinic pressed Stop). */
+  todayEndedSession?: TodayEndedSession | null;
+  isOnLeave?: boolean;
   onPress?: () => void;
   onBookPress?: () => void;
   style?: StyleProp<ViewStyle>;
 };
 
-const DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+type BadgeStatus = 'live' | 'not_started' | 'booking_open';
 
-function formatTime(t: string) {
-  const [h, m] = t.split(':').map(Number);
-  const ampm = h >= 12 ? 'PM' : 'AM';
-  const hour = h % 12 || 12;
-  return `${hour}:${m.toString().padStart(2, '0')} ${ampm}`;
-}
-
-function getScheduleInfo(schedule?: Schedule): { label: string; status: 'live' | 'booking_open' } {
-  if (!schedule) return { label: 'No session today', status: 'booking_open' };
-
-  const today = DAYS[new Date().getDay()];
-  const isToday = schedule.dayOfWeek.toLowerCase() === today;
-  const start = formatTime(schedule.startTime);
-  const end = formatTime(schedule.stopTime);
-
-  let status: 'live' | 'booking_open' = 'booking_open';
-  if (isToday) {
-    const now = new Date();
-    const [sh, sm] = schedule.startTime.split(':').map(Number);
-    const [eh, em] = schedule.stopTime.split(':').map(Number);
-    const nowMins = now.getHours() * 60 + now.getMinutes();
-    if (nowMins >= sh * 60 + sm && nowMins < eh * 60 + em) status = 'live';
-  }
-
-  if (isToday) {
-    return { label: `Session time: ${start} - ${end}`, status };
-  }
-
-  // Not today — show day + date
-  const dayName = schedule.dayOfWeek.charAt(0).toUpperCase() + schedule.dayOfWeek.slice(1);
-  // Find next occurrence date
-  const todayIdx = new Date().getDay();
-  const schedIdx = DAYS.indexOf(schedule.dayOfWeek.toLowerCase());
-  const diff = (schedIdx - todayIdx + 7) % 7 || 7;
-  const nextDate = new Date();
-  nextDate.setDate(nextDate.getDate() + diff);
-  const dateStr = nextDate.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
-
-  return { label: `${dayName}, ${dateStr} · ${start} - ${end}`, status };
+function getScheduleInfo(schedule?: Schedule): { label: string; status: BadgeStatus } {
+  if (!schedule) return { label: 'No upcoming sessions', status: 'booking_open' };
+  const sessionStatus = resolveSessionStatus(schedule);
+  const status: BadgeStatus =
+    sessionStatus === 'live' ? 'live' : sessionStatus === 'not_started' ? 'not_started' : 'booking_open';
+  return { label: formatSessionLabel(schedule), status };
 }
 
 const statusConfig = {
   live: { bg: colors.successLight, text: colors.successText, dot: colors.successDot, label: 'Live' },
+  not_started: { bg: colors.warningLight, text: colors.warningText, dot: colors.warningDot, label: 'Not started yet' },
   booking_open: { bg: '#EFF6FF', text: '#2563EB', dot: '#2563EB', label: 'Booking Open' },
+  ended: { bg: colors.backgroundGrey, text: colors.textSecondary, dot: colors.textMuted, label: 'Ended today' },
+  leave: { bg: colors.cancelledBg, text: colors.cancelledDot, dot: colors.cancelledDot, label: 'Leave Today' },
 };
 
-const DoctorCard = ({ name, type, hospital, clinicType, experience, image, location, distance, nextSchedule, onPress, onBookPress, style }: Props) => {
+const DoctorCard = ({ name, type, hospital, clinicType, experience, image, location, distance, nextSchedule, todayEndedSession, isOnLeave, onPress, onBookPress, style }: Props) => {
   const { label, status } = getScheduleInfo(nextSchedule);
-  const s = statusConfig[status];
+  const endedToday = !!todayEndedSession;
+  // Leave replaces the status. Ended today → grey badge, unless the next session (later today) is already live.
+  const s = isOnLeave
+    ? statusConfig.leave
+    : endedToday && status !== 'live'
+      ? statusConfig.ended
+      : statusConfig[status];
+  // No session at all → "No upcoming sessions" and no badge (unless on leave / ended today)
+  const showBadge = !!nextSchedule || !!isOnLeave || endedToday;
+  const footerLabel = endedToday && !isOnLeave
+    ? (nextSchedule ? `Next: ${label}` : 'Consultation ended for today')
+    : label;
   // Guests can open the booking page; login is asked for on Confirm
   const handleBookPress = () => onBookPress?.();
 
@@ -122,11 +107,13 @@ const DoctorCard = ({ name, type, hospital, clinicType, experience, image, locat
           </View>
         </View>
         <View style={styles.cardFooter}>
-          <Text allowFontScaling={false} style={styles.bookingTime} numberOfLines={1} ellipsizeMode="tail">{label}</Text>
-          <View style={[styles.statusBadge, { backgroundColor: s.bg }]}>
-            <View style={[styles.statusDot, { backgroundColor: s.dot }]} />
-            <Text allowFontScaling={false} style={[styles.statusText, { color: s.text }]}>{s.label}</Text>
-          </View>
+          <Text allowFontScaling={false} style={styles.bookingTime} numberOfLines={1} ellipsizeMode="tail">{footerLabel}</Text>
+          {showBadge ? (
+            <View style={[styles.statusBadge, { backgroundColor: s.bg }]}>
+              <View style={[styles.statusDot, { backgroundColor: s.dot }]} />
+              <Text allowFontScaling={false} style={[styles.statusText, { color: s.text }]}>{s.label}</Text>
+            </View>
+          ) : null}
         </View>
       </TouchableOpacity>
     </>
