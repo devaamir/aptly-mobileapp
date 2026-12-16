@@ -27,6 +27,7 @@ import { RootStackParamList } from '../navigations/Navigation';
 import { verifyOtp, sendOtp, isBypassPhone } from '../services/api';
 
 import { useAuth } from '../context/AuthContext';
+import { clearLoginReturn, consumeLoginReturn } from '../utils/loginReturn';
 
 const OTP_LENGTH = 4;
 
@@ -149,19 +150,23 @@ export default function OtpScreen() {
         dateOfBirth: patient?.dateOfBirth ?? '',
       });
       initLocation();
-      // Logged in from the booking page: go back to it so the booking can be confirmed
+      if (!user.name) {
+        // New user: create the profile first. The saved return spot is kept,
+        // CreateProfile sends them back there.
+        navigation.reset({ index: 0, routes: [{ name: 'CreateProfile' as never }] });
+        return;
+      }
+      // Login was opened on top of the screen the user was on (booking page,
+      // clinic, Profile …): pop back to it so its state (e.g. picked date) is kept.
       const routes = navigation.getState()?.routes ?? [];
       const phoneIdx = routes.findIndex(r => r.name === 'PhoneNumber');
-      if (user.name && phoneIdx > 0 && routes[phoneIdx - 1].name === 'BookAppointment') {
+      if (phoneIdx > 0) {
+        clearLoginReturn();
         navigation.dispatch(StackActions.pop(routes.length - phoneIdx));
         return;
       }
-      navigation.reset({
-        index: 0,
-        routes: [
-          { name: user.name ? ('Main' as never) : ('CreateProfile' as never) },
-        ],
-      });
+      // Login is the root (e.g. page refreshed during login): restore the saved spot
+      navigation.reset(consumeLoginReturn() as never);
     } catch (err: any) {
       Alert.alert('Error', err?.message || 'Verification failed');
     } finally {

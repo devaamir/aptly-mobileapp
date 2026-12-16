@@ -4,17 +4,18 @@
  * Parses incoming QR deep-link URLs and navigates to the appropriate screen.
  *
  * Incoming URL format:  https://qr.aptly.care/c/<clinic-uuid>
+ *                       https://app.aptly.care/c/<clinic-uuid>
  * App route:            HospitalDetail  { id: <clinic-uuid> }
  *
- * Only URLs from https://qr.aptly.care with paths matching /c/<uuid> are handled.
+ * Only URLs from the QR / app hosts with paths matching /c/<uuid> are handled.
  * All other URLs are silently ignored.
  */
 
 import type { NavigationContainerRef } from '@react-navigation/native';
 import type { RootStackParamList } from '../navigations/Navigation';
 
-/** Expected host for QR deep links. */
-const QR_HOST = 'qr.aptly.care';
+/** Hosts that serve clinic deep links. */
+const QR_HOSTS = ['qr.aptly.care', 'app.aptly.care'];
 
 /**
  * UUID v4 pattern (xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx).
@@ -35,8 +36,8 @@ export function parseClinicUrl(url: string): string | null {
   try {
     const parsed = new URL(url);
 
-    // Only handle our QR domain.
-    if (parsed.hostname !== QR_HOST) {
+    // Only handle our QR / app domains.
+    if (!QR_HOSTS.includes(parsed.hostname)) {
       return null;
     }
 

@@ -14,7 +14,9 @@ import LocationIcon from '../assets/icons/location-icon.svg';
 import DownArrowGrey from '../assets/icons/down-arrow-grey.svg';
 import ClinicCard from '../components/ClinicCard';
 import DoctorCard from '../components/DoctorCard';
-import { getClinics, getDoctors, getDoctor, Clinic, Doctor } from '../services/api';
+import { getClinics, getDoctors, Clinic, Doctor } from '../services/api';
+import { toListFilters, withLegacyIds } from '../utils/listFilters';
+import { getDoctorCardProps } from '../utils/schedule';
 import { buildSpecialtySchema, buildBreadcrumbSchema, specialtyPageMeta, schemaToString, BASE_URL } from '../utils/seo';
 import FilterModal from '../components/FilterModal';
 import { useLocation } from '../context/LocationContext';
@@ -23,8 +25,6 @@ import { useMetadata } from '../context/MetadataContext';
 
 type Tab = 'clinics' | 'doctors';
 type Props = NativeStackScreenProps<RootStackParamList, 'SpecialstDetail'>;
-
-const DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
 
 export default function SpecialstDetailScreen({ navigation, route }: Props) {
   const { name, id } = route.params;
@@ -38,41 +38,62 @@ export default function SpecialstDetailScreen({ navigation, route }: Props) {
   const [loading, setLoading] = useState(true);
   const [appliedFilters, setAppliedFilters] = useState<Record<string, string[]>>({ specialties: [], availability: [], type: [] });
 
+  const listKey = JSON.stringify(toListFilters(appliedFilters, allSpecialties, medicalSystems));
+
   useEffect(() => {
     if (!location) { setLoading(false); setClinics([]); setDoctors([]); return; }
+    let cancelled = false;
     setLoading(true);
-    const filterSpecialtyId = allSpecialties.find(s => appliedFilters.specialties?.includes(s.name))?.id;
-    const medicalSystemId = medicalSystems.find(s => appliedFilters.type?.includes(s.name))?.id;
-    const baseFilters = { specialtyId: filterSpecialtyId ?? id, latitude: location.latitude, longitude: location.longitude, radius: distance };
-    const fallbackFilters = {
-      specialtyId: filterSpecialtyId ?? id,
+    // Picked specialties replace the page's specialty; otherwise filter by the page's one.
+    const picked = toListFilters(appliedFilters, allSpecialties, medicalSystems);
+    const specialtyIds = picked.specialtyIds?.length ? picked.specialtyIds : [id];
+    const common = {
+      ...picked,
+      ...withLegacyIds(specialtyIds, picked.medicalSystemIds ?? []),
       latitude: location.latitude,
       longitude: location.longitude,
-      ...(medicalSystemId ? { medicalSystemId } : {}),
     };
-    Promise.all([
-      getClinics(1, 20, { ...baseFilters, ...(medicalSystemId ? { medicalSystemId } : {}) }),
-      getDoctors(1, 20, { ...baseFilters, ...(medicalSystemId ? { medicalSystemId } : {}) }),
-    ]).then(([clinicRes, doctorRes]) => {
-      setClinics(clinicRes.data);
-      if (clinicRes.data.length === 0) {
-        getClinics(1, 20, fallbackFilters).then(r => setFallbackClinics(r.data)).catch(() => {});
-      } else {
-        setFallbackClinics([]);
-      }
-      return Promise.all(doctorRes.data.map(d => getDoctor(d.id).then(r => r.data)));
-    }).then(fullDoctors => {
-      setDoctors(fullDoctors);
-      if (fullDoctors.length === 0) {
-        getDoctors(1, 20, fallbackFilters)
-          .then(r => Promise.all(r.data.map(d => getDoctor(d.id).then(x => x.data))))
-          .then(setFallbackDoctors)
-          .catch(() => {});
-      } else {
-        setFallbackDoctors([]);
-      }
-    }).catch(() => { }).finally(() => setLoading(false));
-  }, [id, location, distance, appliedFilters]);
+    const baseFilters = { ...common, radius: distance };
+    // List items already carry what the cards need: no per-doctor GET /doctors/:id.
+    Promise.all([getClinics(1, 20, baseFilters), getDoctors(1, 20, baseFilters)])
+      .then(async ([clinicRes, doctorRes]) => {
+        if (cancelled) return;
+        setClinics(clinicRes.data);
+        setDoctors(doctorRes.data);
+        // Fallback (no radius) only for a list that came back empty
+        const [fbClinics, fbDoctors] = await Promise.all([
+          clinicRes.data.length === 0 ? getClinics(1, 20, common).then(r => r.data).catch(() => []) : Promise.resolve([]),
+          doctorRes.data.length === 0 ? getDoctors(1, 20, common).then(r => r.data).catch(() => []) : Promise.resolve([]),
+        ]);
+        if (cancelled) return;
+        setFallbackClinics(fbClinics as Clinic[]);
+        setFallbackDoctors(fbDoctors as Doctor[]);
+      })
+      .catch(() => { })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, location, distance, listKey]);
+
+  const renderDoctorCard = (item: Doctor) => {
+    const card = getDoctorCardProps(item, location);
+    return (
+      <DoctorCard
+        name={item.name}
+        type={item.specialties[0]?.name ?? ''}
+        hospital={card.hospital}
+        clinicType={item.medicalSystem?.name ?? ''}
+        experience={`${item.yearsOfExperience} yrs exp`}
+        image={item.profilePicture}
+        nextSchedule={card.nextSchedule}
+        todayEndedSession={card.todayEndedSession}
+        isOnLeave={card.isOnLeave}
+        distance={card.distance}
+        onPress={() => navigation.navigate('DoctorDetail', { doctorId: item.id })}
+        onBookPress={() => navigation.navigate('BookAppointment', { doctor: item, clinicId: card.clinicId })}
+      />
+    );
+  };
 
   const pageMeta = specialtyPageMeta(name);
   const specialtySchema = buildSpecialtySchema(name);
@@ -142,26 +163,7 @@ export default function SpecialstDetailScreen({ navigation, route }: Props) {
             keyExtractor={item => item.id}
             contentContainerStyle={styles.listContent}
             showsVerticalScrollIndicator={false}
-            renderItem={({ item }) => {
-              const allSchedules = item.medicalCenters.flatMap(mc => (mc.schedules ?? []));
-              const today = DAYS[new Date().getDay()];
-              const todaySchedule = allSchedules.find(s => s.dayOfWeek.toLowerCase() === today);
-              const derivedSchedule = item.nextSchedule ?? todaySchedule ?? allSchedules[0];
-              return (
-              <DoctorCard
-                name={item.name}
-                type={item.specialties[0]?.name ?? ''}
-                hospital={item.medicalCenters[0]?.name ?? ''}
-                clinicType={item.medicalSystem?.name ?? ''}
-                experience={`${item.yearsOfExperience} yrs exp`}
-                image={item.profilePicture}
-                nextSchedule={derivedSchedule}
-                distance={(() => { const mc = item.medicalCenters[0]; return (location && mc) ? getDistance(location.latitude, location.longitude, mc.latitude, mc.longitude) : undefined; })()}
-                onPress={() => navigation.navigate('DoctorDetail', { doctorId: item.id })}
-                onBookPress={() => navigation.navigate('BookAppointment', { doctor: item, clinicId: item.medicalCenters[0]?.id })}
-              />
-              );
-            }}
+            renderItem={({ item }) => renderDoctorCard(item)}
             ListEmptyComponent={
               <View>
                 <View style={styles.emptyContainer}>
@@ -179,28 +181,11 @@ export default function SpecialstDetailScreen({ navigation, route }: Props) {
                 {fallbackDoctors.length > 0 && (
                   <Text allowFontScaling={false} style={styles.fallbackHeading}>Available doctors</Text>
                 )}
-                {fallbackDoctors.map(item => {
-                  const allSchedules = item.medicalCenters.flatMap(mc => (mc.schedules ?? []));
-                  const today = DAYS[new Date().getDay()];
-                  const todaySchedule = allSchedules.find(s => s.dayOfWeek.toLowerCase() === today);
-                  const derivedSchedule = item.nextSchedule ?? todaySchedule ?? allSchedules[0];
-                  return (
-                    <View key={item.id} style={styles.fallbackItem}>
-                      <DoctorCard
-                        name={item.name}
-                        type={item.specialties[0]?.name ?? ''}
-                        hospital={item.medicalCenters[0]?.name ?? ''}
-                        clinicType={item.medicalSystem?.name ?? ''}
-                        experience={`${item.yearsOfExperience} yrs exp`}
-                        image={item.profilePicture}
-                        nextSchedule={derivedSchedule}
-                        distance={(() => { const mc = item.medicalCenters[0]; return (location && mc) ? getDistance(location.latitude, location.longitude, mc.latitude, mc.longitude) : undefined; })()}
-                        onPress={() => navigation.navigate('DoctorDetail', { doctorId: item.id })}
-                        onBookPress={() => navigation.navigate('BookAppointment', { doctor: item, clinicId: item.medicalCenters[0]?.id })}
-                      />
-                    </View>
-                  );
-                })}
+                {fallbackDoctors.map(item => (
+                  <View key={item.id} style={styles.fallbackItem}>
+                    {renderDoctorCard(item)}
+                  </View>
+                ))}
               </View>
             }
           />
@@ -220,6 +205,7 @@ export default function SpecialstDetailScreen({ navigation, route }: Props) {
               specialties={item.specialties.map((s: { name: string }) => s.name)}
               location={`${item.district}, ${item.state}`}
               image={item.profilePicture}
+              open24Hours={item.isOpen24Hours === true}
               distance={location ? getDistance(location.latitude, location.longitude, item.latitude, item.longitude) : undefined}
               onPress={() => navigation.navigate('HospitalDetail', { id: item.id, name: item.name, specialty: item.specialties[0]?.name ?? '', location: item.address })}
             />
@@ -249,6 +235,7 @@ export default function SpecialstDetailScreen({ navigation, route }: Props) {
                     specialties={item.specialties.map((s: { name: string }) => s.name)}
                     location={`${item.district}, ${item.state}`}
                     image={item.profilePicture}
+                    open24Hours={item.isOpen24Hours === true}
                     distance={location ? getDistance(location.latitude, location.longitude, item.latitude, item.longitude) : undefined}
                     onPress={() => navigation.navigate('HospitalDetail', { id: item.id, name: item.name, specialty: item.specialties[0]?.name ?? '', location: item.address })}
                     style={{ marginHorizontal: 0 }}

@@ -13,6 +13,7 @@ import BottomModal from '../components/BottomModal';
 import PrimaryButton from '../components/PrimaryButton';
 import { deleteAccount } from '../services/api';
 import { useAuth } from '../context/AuthContext';
+import { saveLoginReturn } from '../utils/loginReturn';
 
 export default function AccountSettingsScreen() {
   const navigation = useNavigation();
@@ -101,6 +102,7 @@ export default function AccountSettingsScreen() {
             label="Login"
             onPress={() => {
               setShowGuestModal(false);
+              saveLoginReturn(navigation);
               navigation.navigate('PhoneNumber' as never);
             }}
           />

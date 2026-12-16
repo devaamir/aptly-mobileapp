@@ -68,6 +68,42 @@ import ProfileDropdown from '../components/ProfileDropdown';
 
 type HomeNavProp = NativeStackNavigationProp<RootStackParamList>;
 
+/** Home shows a short nearby list; the full list is on the Clinics screen (See all). */
+const HOME_NEARBY_LIMIT = 10;
+const FALLBACK_LIMIT = 20;
+/** Focus refresh of /ui/home is skipped if the last one was this recent (mount + focus fire together). */
+const HOME_FOCUS_MIN_GAP_MS = 5000;
+
+/**
+ * Live state of an appointment for the Home banner / spotlight.
+ * Prefers the backend (schedule.isLive / sessionStatus, or live tokens from SSE);
+ * only when the backend sends neither does it fall back to the clock.
+ */
+function getApptLiveState(
+  appt: Appointment,
+  today: string,
+  nowMins: number,
+  hasLiveTokens = false,
+) {
+  const isToday = appt.appointmentDate?.split('T')[0] === today;
+  const [sh, sm] = (appt.schedule?.startTime ?? '').split(':').map(Number);
+  const isPastStartTime = isToday && nowMins >= sh * 60 + (sm || 0);
+  const status = appt.schedule?.sessionStatus;
+  const backendKnows = status !== undefined || appt.schedule?.isLive !== undefined;
+  // Clinic pressed Stop for today's session
+  const sessionEnded = isToday && status === 'ended';
+  const queueStarted =
+    !sessionEnded &&
+    (appt.schedule?.isLive === true ||
+      status === 'live' ||
+      hasLiveTokens ||
+      (!backendKnows && isPastStartTime));
+  const apptIsLive = isToday && queueStarted;
+  // Past start time but the doctor hasn't started yet
+  const notStartedYet = isPastStartTime && !queueStarted && !sessionEnded;
+  return { apptIsLive, sessionEnded, notStartedYet };
+}
+
 const ListHeader = ({
   onTokenPress,
   onspecialstPress,
@@ -139,14 +175,14 @@ const ListHeader = ({
     );
     const isSkipped = sseToken?.tokenStatus === 'skipped';
 
-    const apptIsLive =
-      appt.appointmentDate === today &&
-      (() => {
-        const [sh, sm] = (appt.schedule?.startTime ?? '')
-          .split(':')
-          .map(Number);
-        return nowMins >= sh * 60 + sm;
-      })();
+    const { apptIsLive, sessionEnded, notStartedYet } = getApptLiveState(
+      appt,
+      today,
+      nowMins,
+      (trackData?.appointments ?? []).some(
+        a => a.tokenStatus === 'ongoing' || a.tokenStatus === 'completed',
+      ),
+    );
 
     const isMyTurn =
       apptIsLive && currentToken !== null && currentToken === appt.tokenNumber;
@@ -256,6 +292,10 @@ const ListHeader = ({
                 ? 'Completed'
                 : apptIsLive
                 ? 'Live'
+                : sessionEnded
+                ? 'Session ended'
+                : notStartedYet
+                ? 'Starting Shortly'
                 : 'Upcoming'}
             </Text>
           </View>
@@ -939,103 +979,59 @@ export default function HomeScreen() {
     const idx = tabState.index ?? 0;
     return (tabState.routes[idx]?.name as string) ?? 'Home';
   });
+  const lastHomeFetchAt = useRef(0);
+
+  /** /ui/home: appointments / tokens. Cheap and changes often → also refreshed on focus. */
+  const fetchHome = (loc = location) => {
+    lastHomeFetchAt.current = Date.now();
+    return getHomeData(loc?.latitude, loc?.longitude)
+      .then(res => handleAppointments(res.data.appointments ?? []))
+      .catch(err => {
+        if (IS_DEV) console.error('[HomeScreen] getHomeData ERROR', err);
+      });
+  };
+
+  /**
+   * Nearby clinics, and the "explore nearest" fallback ONLY when nearby is empty.
+   * Runs on load, location/distance change and pull-to-refresh (not on every focus).
+   */
+  const fetchClinics = async () => {
+    let nearby: Clinic[] = [];
+    if (location) {
+      try {
+        const res = await getClinics(1, HOME_NEARBY_LIMIT, {
+          latitude: location.latitude,
+          longitude: location.longitude,
+          radius: distance,
+        });
+        nearby = res.data ?? [];
+      } catch (err) {
+        if (IS_DEV) console.error('[HomeScreen] getClinics (nearby) ERROR', err);
+      }
+    }
+    setClinics(nearby);
+    if (nearby.length === 0) {
+      try {
+        const res = await getClinics(1, FALLBACK_LIMIT);
+        setFallbackClinics(res.data ?? []);
+      } catch (err) {
+        if (IS_DEV) console.error('[HomeScreen] getClinics (fallback) ERROR', err);
+      }
+    } else {
+      setFallbackClinics([]);
+    }
+  };
+
   const fetchData = (isRefresh = false, trigger: string = 'unknown') => {
     if (isRefresh) {
       setRefreshing(true);
       setLoading(true);
     }
-    if (IS_DEV)
-      console.log('[HomeScreen] fetchData START', {
-        trigger,
-        isRefresh,
-        location: location
-          ? { lat: location.latitude, lon: location.longitude }
-          : null,
-        distance,
-      });
-    const nearbyPromise = location
-      ? (() => {
-          if (IS_DEV)
-            console.log('[HomeScreen] getClinics (nearby) REQUEST', {
-              lat: location.latitude,
-              lon: location.longitude,
-              radius: distance,
-            });
-          return getClinics(1, 20, {
-            latitude: location.latitude,
-            longitude: location.longitude,
-            radius: distance,
-          }).then(res => {
-            if (IS_DEV)
-              console.log('[HomeScreen] getClinics (nearby) RESPONSE', {
-                count: res.data.length,
-              });
-            return res.data;
-          });
-        })()
-      : Promise.resolve([] as Clinic[]);
-    if (IS_DEV)
-      console.log('[HomeScreen] getHomeData REQUEST', {
-        lat: location?.latitude,
-        lon: location?.longitude,
-      });
-    if (IS_DEV)
-      console.log('[HomeScreen] getClinics (fallback) REQUEST', {
-        page: 1,
-        limit: 20,
-      });
-    Promise.allSettled([
-      getHomeData(location?.latitude, location?.longitude),
-      nearbyPromise,
-      getClinics(1, 20).then(res => {
-        if (IS_DEV)
-          console.log('[HomeScreen] getClinics (fallback) RESPONSE', {
-            count: res.data.length,
-          });
-        return res.data;
-      }),
-    ])
-      .then(([homeResult, nearbyResult, fallbackResult]) => {
-        if (homeResult.status === 'fulfilled') {
-          if (IS_DEV)
-            console.log('[HomeScreen] getHomeData RESPONSE', {
-              appointmentsCount: homeResult.value.data.appointments?.length,
-            });
-          handleAppointments(homeResult.value.data.appointments ?? []);
-        } else {
-          if (IS_DEV)
-            console.error('[HomeScreen] getHomeData ERROR', homeResult.reason);
-        }
-        if (nearbyResult.status === 'fulfilled') {
-          setClinics(nearbyResult.value);
-        } else {
-          if (IS_DEV)
-            console.error(
-              '[HomeScreen] getClinics (nearby) ERROR',
-              nearbyResult.reason,
-            );
-        }
-        if (fallbackResult.status === 'fulfilled') {
-          setFallbackClinics(fallbackResult.value);
-        } else {
-          if (IS_DEV)
-            console.error(
-              '[HomeScreen] getClinics (fallback) ERROR',
-              fallbackResult.reason,
-            );
-        }
-        if (IS_DEV)
-          console.log('[HomeScreen] fetchData SETTLED', {
-            trigger,
-            homeOk: homeResult.status === 'fulfilled',
-            nearbyOk: nearbyResult.status === 'fulfilled',
-            fallbackOk: fallbackResult.status === 'fulfilled',
-          });
-      })
-      .finally(() => {
-        setLoading(false);
-        setRefreshing(false);
-      });
+    if (IS_DEV) console.log('[HomeScreen] fetchData', { trigger, distance });
+    Promise.allSettled([fetchHome(), fetchClinics()]).finally(() => {
+      setLoading(false);
+      setRefreshing(false);
+    });
   };
 
   const handleAppointments = (appointments: Appointment[]) => {
@@ -1052,11 +1048,10 @@ export default function HomeScreen() {
     const active = (appointments ?? []).filter(
       a => a.tokenStatus === 'pending' || a.tokenStatus === 'ongoing',
     );
-    const live = active.find(a => {
-      if (a.appointmentDate !== today) return false;
-      const [sh, sm] = (a.schedule?.startTime ?? '').split(':').map(Number);
-      return nowMins >= sh * 60 + sm;
-    });
+    // Live first, then today's started-but-not-ended; never an ended session
+    const live =
+      active.find(a => getApptLiveState(a, today, nowMins).apptIsLive) ??
+      active.find(a => getApptLiveState(a, today, nowMins).notStartedYet);
     const sorted = active.sort(
       (a, b) =>
         new Date(a.appointmentDate).getTime() -
@@ -1087,12 +1082,11 @@ export default function HomeScreen() {
       '0',
     )}-${String(_ns.getDate()).padStart(2, '0')}`;
     const nowMins = _ns.getHours() * 60 + _ns.getMinutes();
-    const [sh, sm] = (spotlightAppt.schedule?.startTime ?? '')
-      .split(':')
-      .map(Number);
-    const isLive =
-      spotlightAppt.appointmentDate === today && nowMins >= sh * 60 + sm;
-    if (isLive) startTracking(spotlightAppt.id);
+    // Track (SSE) when the backend says live; also when today's session is past
+    // its start but not started yet, so the card flips to Live as soon as the
+    // first token moves. Never for an ended session.
+    const st = getApptLiveState(spotlightAppt, today, nowMins);
+    if (st.apptIsLive || st.notStartedYet) startTracking(spotlightAppt.id);
     else stopTracking();
   }, [spotlightAppt]);
   const locationRef = useRef(location);
@@ -1104,103 +1098,14 @@ export default function HomeScreen() {
     distanceRef.current = distance;
   }, [distance]);
 
+  // On focus only /ui/home is refreshed (appointments / tokens change);
+  // clinics only reload on load, location / distance change or pull-to-refresh.
   useEffect(
     () =>
       navigation.addListener('focus', () => {
         if (!ready) return;
-        const loc = locationRef.current;
-        const dist = distanceRef.current;
-        if (IS_DEV)
-          console.log('[HomeScreen] focus refresh START', {
-            location: loc ? { lat: loc.latitude, lon: loc.longitude } : null,
-            distance: dist,
-          });
-        const nearbyPromise = loc
-          ? (() => {
-              if (IS_DEV)
-                console.log('[HomeScreen] getClinics (nearby/focus) REQUEST', {
-                  lat: loc.latitude,
-                  lon: loc.longitude,
-                  radius: dist,
-                });
-              return getClinics(1, 20, {
-                latitude: loc.latitude,
-                longitude: loc.longitude,
-                radius: dist,
-              }).then(res => {
-                if (IS_DEV)
-                  console.log(
-                    '[HomeScreen] getClinics (nearby/focus) RESPONSE',
-                    { count: res.data.length },
-                  );
-                return res.data;
-              });
-            })()
-          : Promise.resolve([] as Clinic[]);
-        if (IS_DEV)
-          console.log('[HomeScreen] getHomeData (focus) REQUEST', {
-            lat: loc?.latitude,
-            lon: loc?.longitude,
-          });
-        if (IS_DEV)
-          console.log('[HomeScreen] getClinics (fallback/focus) REQUEST', {
-            page: 1,
-            limit: 20,
-          });
-        Promise.allSettled([
-          getHomeData(loc?.latitude, loc?.longitude),
-          nearbyPromise,
-          getClinics(1, 20).then(res => {
-            if (IS_DEV)
-              console.log('[HomeScreen] getClinics (fallback/focus) RESPONSE', {
-                count: res.data.length,
-              });
-            return res.data;
-          }),
-        ])
-          .then(([homeResult, nearbyResult, fallbackResult]) => {
-            if (homeResult.status === 'fulfilled') {
-              if (IS_DEV)
-                console.log('[HomeScreen] getHomeData (focus) RESPONSE', {
-                  appointmentsCount: homeResult.value.data.appointments?.length,
-                });
-              handleAppointments(homeResult.value.data.appointments ?? []);
-            } else {
-              if (IS_DEV)
-                console.error(
-                  '[HomeScreen] getHomeData (focus) ERROR',
-                  homeResult.reason,
-                );
-            }
-            if (nearbyResult.status === 'fulfilled') {
-              setClinics(nearbyResult.value);
-            } else {
-              if (IS_DEV)
-                console.error(
-                  '[HomeScreen] getClinics (nearby/focus) ERROR',
-                  nearbyResult.reason,
-                );
-            }
-            if (fallbackResult.status === 'fulfilled') {
-              setFallbackClinics(fallbackResult.value);
-            } else {
-              if (IS_DEV)
-                console.error(
-                  '[HomeScreen] getClinics (fallback/focus) ERROR',
-                  fallbackResult.reason,
-                );
-            }
-            if (IS_DEV)
-              console.log('[HomeScreen] focus refresh SETTLED', {
-                homeOk: homeResult.status === 'fulfilled',
-                nearbyOk: nearbyResult.status === 'fulfilled',
-                fallbackOk: fallbackResult.status === 'fulfilled',
-              });
-          })
-          .finally(() => {
-            setLoading(false);
-            setRefreshing(false);
-          });
+        if (Date.now() - lastHomeFetchAt.current < HOME_FOCUS_MIN_GAP_MS) return;
+        fetchHome(locationRef.current);
       }),
     [navigation, ready],
   );
@@ -1503,6 +1408,7 @@ export default function HomeScreen() {
                             )}
                             location={item.address}
                             image={item.profilePicture}
+                            open24Hours={item.isOpen24Hours === true}
                             distance={
                               location
                                 ? getDistance(
@@ -1550,6 +1456,7 @@ export default function HomeScreen() {
                             )}
                             location={item.address}
                             image={item.profilePicture}
+                            open24Hours={item.isOpen24Hours === true}
                             distance={
                               location
                                 ? getDistance(
@@ -1645,6 +1552,7 @@ export default function HomeScreen() {
                       )}
                       location={item.address}
                       image={item.profilePicture}
+                      open24Hours={item.isOpen24Hours === true}
                       distance={
                         location
                           ? getDistance(
@@ -1710,6 +1618,7 @@ export default function HomeScreen() {
                     )}
                     location={item.address}
                     image={item.profilePicture}
+                    open24Hours={item.isOpen24Hours === true}
                     distance={
                       location
                         ? getDistance(

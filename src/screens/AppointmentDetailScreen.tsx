@@ -86,22 +86,34 @@ export default function AppointmentDetailScreen() {
     cancelled: 'Cancelled',
   };
 
+  /**
+   * Today's pending appointment: backend decides (sessionStatus 'ended' → Session ended,
+   * isLive → Live, past start but not live → Starting Shortly). Clock only for an old
+   * backend that sends neither isLive nor sessionStatus.
+   */
   const computeStatus = (): string => {
-    if (!appt) return status;
+    // Status passed from the list while the appointment loads
+    if (!appt) return status === 'NotStarted' ? 'Starting Shortly' : status === 'Ended' ? 'Session ended' : status;
     if (appt.tokenStatus !== 'pending')
       return statusMap[appt.tokenStatus] ?? appt.tokenStatus;
-    const today = new Date().toISOString().split('T')[0];
-    if (appt.appointmentDate !== today) return 'Upcoming';
     const now = new Date();
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    if (appt.appointmentDate.split('T')[0] !== today) return 'Upcoming';
+    const sched = appt.schedule;
+    if (sched.sessionStatus === 'ended') return 'Session ended';
+    if (sched.isLive === true || sched.sessionStatus === 'live') return 'Live';
     const nowMins = now.getHours() * 60 + now.getMinutes();
-    const [sh, sm] = appt.schedule.startTime.split(':').map(Number);
-    const [eh, em] = appt.schedule.stopTime.split(':').map(Number);
-    return nowMins >= sh * 60 + sm && nowMins <= eh * 60 + em
-      ? 'Live'
-      : 'Upcoming';
+    const [sh, sm] = sched.startTime.split(':').map(Number);
+    const [eh, em] = sched.stopTime.split(':').map(Number);
+    const pastStart = nowMins >= sh * 60 + sm;
+    const backendKnows = sched.sessionStatus !== undefined || sched.isLive !== undefined;
+    if (!backendKnows) return pastStart && nowMins <= eh * 60 + em ? 'Live' : 'Upcoming';
+    return pastStart ? 'Starting Shortly' : 'Upcoming';
   };
 
   const displayStatus = computeStatus();
+  const isLiveCard = displayStatus === 'Live';
+  const showTokenCard = ['Live', 'Upcoming', 'Starting Shortly', 'Session ended'].includes(displayStatus);
 
   const estimatedTime = (() => {
     if (!appt || displayStatus !== 'Live') return null;
@@ -179,12 +191,15 @@ export default function AppointmentDetailScreen() {
         showsVerticalScrollIndicator={false}
       >
         {/* Token card */}
-        {(displayStatus === 'Live' || displayStatus === 'Upcoming') && (
+        {showTokenCard && (
           <View
             style={[
               styles.liveCard,
-              displayStatus === 'Upcoming' && {
-                backgroundColor: colors.upcomingTokenBg,
+              !isLiveCard && {
+                backgroundColor:
+                  displayStatus === 'Session ended'
+                    ? colors.backgroundGrey
+                    : colors.upcomingTokenBg,
               },
             ]}
           >
@@ -212,7 +227,11 @@ export default function AppointmentDetailScreen() {
                   styles.statusDot,
                   {
                     backgroundColor:
-                      displayStatus === 'Upcoming'
+                      displayStatus === 'Session ended'
+                        ? colors.textMuted
+                        : displayStatus === 'Starting Shortly'
+                        ? colors.warningDot
+                        : !isLiveCard
                         ? colors.upcomingDot
                         : colors.successDot,
                   },
@@ -241,7 +260,7 @@ export default function AppointmentDetailScreen() {
                   allowFontScaling={false}
                   style={[
                     styles.liveLabel,
-                    displayStatus === 'Upcoming' && { color: colors.textMuted },
+                    !isLiveCard && { color: colors.textMuted },
                   ]}
                 >
                   Your Token
@@ -250,7 +269,7 @@ export default function AppointmentDetailScreen() {
                   allowFontScaling={false}
                   style={[
                     styles.liveToken,
-                    displayStatus === 'Upcoming' && {
+                    !isLiveCard && {
                       color: colors.textPrimary,
                     },
                   ]}

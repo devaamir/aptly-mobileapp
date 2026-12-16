@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { goBackOrHome } from '../utils/goBack';
+import { isQrFlowClinic, subscribeQrFlow } from '../utils/qrFlow';
 import FocusedHelmet from '../components/FocusedHelmet';
 import {
   View,
@@ -15,7 +16,9 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
+import { useNavigation, useRoute, RouteProp, useFocusEffect, useNavigationState } from '@react-navigation/native';
+import ClinicPhotoStrip from '../components/ClinicPhotoStrip';
+import PhotoViewer from '../components/PhotoViewer';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../navigations/Navigation';
 import colors from '../themes/colors';
@@ -65,6 +68,19 @@ export default function HospitalDetailScreen() {
   const { location: userLocation } = useLocation();
   const { user } = useAuth();
   const [showLoginModal, setShowLoginModal] = useState(false);
+  // Opened from this clinic's QR / link (app.aptly.care/c/<id>): stay in the clinic's
+  // booking flow until a booking is made → no in-app Back / Home / Appointments here.
+  // (The browser's own Back button is not blocked.)
+  // Only the page the link opened (first screen in the history) is locked; reached
+  // from any other screen in the app, the clinic page always has its Back button.
+  const routeKey = useRoute().key;
+  const isFirstScreen = useNavigationState(state => state?.routes?.[0]?.key === routeKey);
+  const [qrFlowClinic, setQrFlowClinic] = useState(() => isQrFlowClinic(id));
+  useEffect(() => {
+    setQrFlowClinic(isQrFlowClinic(id));
+    return subscribeQrFlow(() => setQrFlowClinic(isQrFlowClinic(id)));
+  }, [id]);
+  const qrLocked = qrFlowClinic && isFirstScreen;
 
   const initials = (user?.name ?? '')
     .split(' ')
@@ -86,12 +102,39 @@ export default function HospitalDetailScreen() {
   const [clinic, setClinic] = useState<Clinic | null>(null);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    getClinic(id)
-      .then(res => setClinic(res.data))
-      .catch(console.error)
-      .finally(() => setLoading(false));
-  }, [id]);
+  const [viewerIndex, setViewerIndex] = useState<number | null>(null);
+  const loadedId = useRef<string | null>(null);
+
+  // Load on open, and refresh silently each time the page comes back into focus
+  // (e.g. back from a doctor / booking) so sessions and photos stay current.
+  // The card data passed in params (name / specialty / location) shows meanwhile.
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      const firstLoad = loadedId.current !== id;
+      if (firstLoad) {
+        setClinic(null);
+        setLoading(true);
+      }
+      getClinic(id)
+        .then(res => {
+          if (!active) return;
+          setClinic(res.data);
+          loadedId.current = id;
+        })
+        .catch(console.error)
+        .finally(() => {
+          if (active) setLoading(false);
+        });
+      return () => {
+        active = false;
+      };
+    }, [id]),
+  );
+
+  const clinicImages = clinic?.images ?? [];
+  // Cover = profile picture; the first clinic photo only when there is no profile picture
+  const coverUri = clinic?.profilePicture || clinicImages[0]?.url;
 
   const displayClinic = clinic ?? {
     name: name ?? '',
@@ -144,12 +187,20 @@ export default function HospitalDetailScreen() {
   // while the rest scrolls over it and the tabs stick to the top.
   const imageEl = (
     <View style={[styles.imageContainer, !isDesktop && styles.imageContainerMobile]}>
-      {clinic?.profilePicture ? (
-        <Image source={{ uri: clinic.profilePicture }} style={styles.clinicImage} resizeMode="cover" />
+      {coverUri ? (
+        <Image source={{ uri: coverUri }} style={styles.clinicImage} resizeMode="cover" />
       ) : (
         <View style={styles.imagePlaceholder}>
           <Image source={require('../assets/images/aptly-logo2.png')} style={styles.placeholderLogo} resizeMode="contain" />
         </View>
+      )}
+      {clinic?.isOpen24Hours === true && (
+        <View style={styles.open24Pill}>
+          <Text allowFontScaling={false} style={styles.open24Text}>24x7 Open</Text>
+        </View>
+      )}
+      {clinicImages.length > 0 && (
+        <ClinicPhotoStrip images={clinicImages} onPhotoPress={setViewerIndex} style={styles.photoStrip} />
       )}
     </View>
   );
@@ -412,8 +463,10 @@ export default function HospitalDetailScreen() {
         <meta name="description" content={pageMeta.description} />
         <meta property="og:title" content={pageMeta.title} />
         <meta property="og:description" content={pageMeta.description} />
-        {clinic?.profilePicture && <meta property="og:image" content={clinic.profilePicture} />}
+        {coverUri && <meta property="og:image" content={coverUri} />}
         <link rel="canonical" href={`${BASE_URL}/c/${id}`} />
+        {/* iOS Safari smart banner: opens the app on this clinic when installed */}
+        <meta name="apple-itunes-app" content={`app-id=6798915670, app-argument=${BASE_URL}/c/${id}`} />
         <script type="application/ld+json">{schemaToString(breadcrumb)}</script>
         {clinicSchema && (
           <script type="application/ld+json">{schemaToString(clinicSchema)}</script>
@@ -421,16 +474,18 @@ export default function HospitalDetailScreen() {
       </FocusedHelmet>
       <StatusBar barStyle="dark-content" backgroundColor={colors.white} />
 
-      <AppPromoBanner />
+      <AppPromoBanner appPath={`/c/${id}`} />
       {/* Header — full width */}
       <View style={[styles.webHeader, !isDesktop && styles.webHeaderMobile]}>
           <View style={[styles.webHeaderSide, !isDesktop && styles.webSideMobile]}>
-            <TouchableOpacity onPress={() => goBackOrHome(navigation)} style={styles.backBtn} activeOpacity={0.7} accessibilityLabel="Back">
-              <BackArrow width={SIZE(22)} height={SIZE(22)} />
-            </TouchableOpacity>
+            {!qrLocked && (
+              <TouchableOpacity onPress={() => goBackOrHome(navigation)} style={styles.backBtn} activeOpacity={0.7} accessibilityLabel="Back">
+                <BackArrow width={SIZE(22)} height={SIZE(22)} />
+              </TouchableOpacity>
+            )}
           </View>
           <View style={[styles.webNav, !isDesktop && styles.webNavMobile]}>
-            {(['Home', 'Appointments'] as const).map(t => (
+            {(qrLocked ? [] : (['Home', 'Appointments'] as const)).map(t => (
               <TouchableOpacity key={t} activeOpacity={0.7} style={[styles.webNavItem, !isDesktop && styles.webNavItemMobile]} onPress={() => goToTab(t)}>
                 <Text allowFontScaling={false} style={[styles.webNavText, !isDesktop && styles.webNavTextMobile]}>{t}</Text>
               </TouchableOpacity>
@@ -454,6 +509,7 @@ export default function HospitalDetailScreen() {
       </View>
       <View style={styles.headerDivider} />
       <LoginModal visible={showLoginModal} onClose={() => setShowLoginModal(false)} />
+      <PhotoViewer images={clinicImages} index={viewerIndex} onClose={() => setViewerIndex(null)} />
 
       {isDesktop ? (
         <ScrollView
@@ -582,6 +638,25 @@ const styles = StyleSheet.create({
   },
 
   // Image
+  photoStrip: {
+    position: 'absolute',
+    right: SIZE(12),
+    bottom: SIZE(12),
+  },
+  open24Pill: {
+    position: 'absolute',
+    left: SIZE(12),
+    bottom: SIZE(12),
+    backgroundColor: colors.white,
+    borderRadius: SIZE(20),
+    paddingHorizontal: SIZE(10),
+    paddingVertical: SIZE(4),
+  },
+  open24Text: {
+    fontFamily: 'Manrope-SemiBold',
+    fontSize: SIZE(12),
+    color: colors.successText,
+  },
   imageContainer: {
     marginHorizontal: SIZE(18),
     marginTop: SIZE(16),

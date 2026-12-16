@@ -14,6 +14,12 @@ const FILTER_SECTIONS = [
 
 const EMPTY = { specialties: [], availability: [], type: [] } as Record<string, string[]>;
 
+/** value = what is stored / sent (names for specialties & type, backend keys for availability). */
+type Option = { value: string; label: string; description?: string };
+type OptionGroup = { key: string; label?: string; options: Option[] };
+
+const GROUP_HINT = 'Pick from different groups to narrow down, e.g. Tomorrow + Evening.';
+
 type Props = {
   applied: Record<string, string[]>;
   onApply: (opts: Record<string, string[]>) => void;
@@ -27,31 +33,75 @@ export default function FilterModal({ applied, onApply, chipsOnly, triggerOnly }
   const [visible, setVisible] = useState(false);
   const [activeSection, setActiveSection] = useState('specialties');
   const [selected, setSelected] = useState<Record<string, string[]>>(EMPTY);
-  const { specialties, medicalSystems } = useMetadata();
-  const filterOptions: Record<string, string[]> = {
-    specialties: specialties.map(s => s.name),
-    availability: ['Live', 'Booking Opened'],
-    type: medicalSystems.map(s => s.name),
+  const { specialties, medicalSystems, filterMetadata } = useMetadata();
+
+  const availabilityOptions: Option[] = filterMetadata.availability.map(o => ({
+    value: o.key,
+    label: o.label,
+    description: o.description,
+  }));
+  // Availability only exists when the backend sends options (GET /metadata/filters).
+  // The old backend ignores `availability`, so the section is hidden there.
+  const sections = FILTER_SECTIONS.filter(sec => sec.key !== 'availability' || availabilityOptions.length > 0);
+
+  const options: Record<string, Option[]> = {
+    specialties: specialties.map(sp => ({ value: sp.name, label: sp.name })),
+    availability: availabilityOptions,
+    type: medicalSystems.map(ms => ({ value: ms.name, label: ms.name })),
   };
 
-  const open = () => { setSelected(applied); setVisible(true); };
+  /** Availability options grouped by availabilityGroups, in the backend's order. */
+  const groupsFor = (section: string): OptionGroup[] => {
+    if (section !== 'availability') return [{ key: 'all', options: options[section] }];
+    const groups: OptionGroup[] = filterMetadata.availabilityGroups.map(g => ({
+      key: g.key,
+      label: g.label,
+      options: filterMetadata.availability
+        .filter(o => o.group === g.key)
+        .map(o => ({ value: o.key, label: o.label, description: o.description })),
+    }));
+    const known = new Set(filterMetadata.availabilityGroups.map(g => g.key));
+    const ungrouped = filterMetadata.availability
+      .filter(o => !o.group || !known.has(o.group))
+      .map(o => ({ value: o.key, label: o.label, description: o.description }));
+    if (ungrouped.length) groups.push({ key: '_other', options: ungrouped });
+    return groups.filter(g => g.options.length > 0);
+  };
+
+  /** Chip text: the label, not the backend key. */
+  const labelFor = (section: string, value: string) =>
+    options[section]?.find(o => o.value === value)?.label ?? value;
+
+  const sel = (key: string) => selected[key] ?? [];
+
+  const open = () => {
+    setSelected({ ...EMPTY, ...applied });
+    if (!sections.some(sec => sec.key === activeSection)) setActiveSection('specialties');
+    setVisible(true);
+  };
   const close = () => setVisible(false);
   const apply = () => { onApply(selected); close(); };
   const clear = () => setSelected({ ...EMPTY });
 
   const removeApplied = (section: string, opt: string) => {
-    onApply({ ...applied, [section]: applied[section].filter(o => o !== opt) });
+    onApply({ ...applied, [section]: (applied[section] ?? []).filter(o => o !== opt) });
   };
 
   const toggle = (opt: string) =>
-    setSelected(prev => ({
-      ...prev,
-      [activeSection]: prev[activeSection].includes(opt)
-        ? prev[activeSection].filter(o => o !== opt)
-        : [...prev[activeSection], opt],
-    }));
+    setSelected(prev => {
+      const cur = prev[activeSection] ?? [];
+      return {
+        ...prev,
+        [activeSection]: cur.includes(opt) ? cur.filter(o => o !== opt) : [...cur, opt],
+      };
+    });
 
-  const allApplied = Object.entries(applied).flatMap(([section, opts]) => opts.map(opt => ({ section, opt })));
+  const allApplied = Object.entries(applied).flatMap(([section, opts]) =>
+    (opts ?? []).map(opt => ({ section, opt, label: labelFor(section, opt) })),
+  );
+
+  const activeGroups = groupsFor(activeSection);
+  const showGroupHeaders = activeSection === 'availability' && activeGroups.length > 1;
 
   const modal = (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={close}>
@@ -66,42 +116,55 @@ export default function FilterModal({ applied, onApply, chipsOnly, triggerOnly }
           <View style={styles.divider} />
           <View style={styles.body}>
             <View style={styles.left}>
-              {FILTER_SECTIONS.map((s, i) => (
-                <React.Fragment key={s.key}>
-                  <TouchableOpacity
-                    style={[styles.tab, activeSection === s.key && styles.tabActive]}
-                    activeOpacity={0.7}
-                    onPress={() => setActiveSection(s.key)}
-                  >
-                    <Text allowFontScaling={false} style={[styles.tabText, activeSection === s.key && styles.tabTextActive]}>
-                      {s.label}
-                    </Text>
-                    {selected[s.key].length > 0 && (
-                      <View style={styles.badge}>
-                        <Text style={styles.badgeText}>{selected[s.key].length}</Text>
-                      </View>
-                    )}
-                  </TouchableOpacity>
-                  {/* {i < FILTER_SECTIONS.length - 1 && <View style={styles.divider} />} */}
-                </React.Fragment>
+              {sections.map(sec => (
+                <TouchableOpacity
+                  key={sec.key}
+                  style={[styles.tab, activeSection === sec.key && styles.tabActive]}
+                  activeOpacity={0.7}
+                  onPress={() => setActiveSection(sec.key)}
+                >
+                  <Text allowFontScaling={false} style={[styles.tabText, activeSection === sec.key && styles.tabTextActive]}>
+                    {sec.label}
+                  </Text>
+                  {sel(sec.key).length > 0 && (
+                    <View style={styles.badge}>
+                      <Text style={styles.badgeText}>{sel(sec.key).length}</Text>
+                    </View>
+                  )}
+                </TouchableOpacity>
               ))}
             </View>
             <View style={styles.verticalDivider} />
             <ScrollView style={styles.right} showsVerticalScrollIndicator={false}>
-              {filterOptions[activeSection].map((opt, i) => {
-                const isSelected = selected[activeSection].includes(opt);
-                return (
-                  <React.Fragment key={opt}>
-                    <TouchableOpacity style={styles.option} activeOpacity={0.7} onPress={() => toggle(opt)}>
-                      <Text allowFontScaling={false} style={[styles.optionText, isSelected && styles.optionTextActive]}>{opt}</Text>
-                      <View style={[styles.checkbox, isSelected && styles.checkboxSelected]}>
-                        {isSelected && <Text style={styles.checkmark}>✓</Text>}
-                      </View>
-                    </TouchableOpacity>
-                    {i < filterOptions[activeSection].length - 1 && <View style={styles.divider} />}
-                  </React.Fragment>
-                );
-              })}
+              {showGroupHeaders ? (
+                <Text allowFontScaling={false} style={styles.groupHint}>{GROUP_HINT}</Text>
+              ) : null}
+              {activeGroups.map(group => (
+                <View key={group.key}>
+                  {showGroupHeaders && group.label ? (
+                    <Text allowFontScaling={false} style={styles.groupHeader}>{group.label}</Text>
+                  ) : null}
+                  {group.options.map((opt, i) => {
+                    const isSelected = sel(activeSection).includes(opt.value);
+                    return (
+                      <React.Fragment key={opt.value}>
+                        <TouchableOpacity style={styles.option} activeOpacity={0.7} onPress={() => toggle(opt.value)}>
+                          <View style={styles.optionTextWrap}>
+                            <Text allowFontScaling={false} style={[styles.optionText, isSelected && styles.optionTextActive]}>{opt.label}</Text>
+                            {opt.description ? (
+                              <Text allowFontScaling={false} style={styles.optionDescription}>{opt.description}</Text>
+                            ) : null}
+                          </View>
+                          <View style={[styles.checkbox, isSelected && styles.checkboxSelected]}>
+                            {isSelected && <Text style={styles.checkmark}>✓</Text>}
+                          </View>
+                        </TouchableOpacity>
+                        {i < group.options.length - 1 && <View style={styles.divider} />}
+                      </React.Fragment>
+                    );
+                  })}
+                </View>
+              ))}
             </ScrollView>
           </View>
           <View style={styles.divider} />
@@ -133,9 +196,9 @@ export default function FilterModal({ applied, onApply, chipsOnly, triggerOnly }
   if (chipsOnly) {
     return (
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsRow}>
-        {allApplied.map(({ section, opt }) => (
+        {allApplied.map(({ section, opt, label }) => (
           <TouchableOpacity key={`${section}-${opt}`} style={styles.chip} activeOpacity={0.7} onPress={() => removeApplied(section, opt)}>
-            <Text allowFontScaling={false} style={styles.chipText}>{opt}</Text>
+            <Text allowFontScaling={false} style={styles.chipText}>{label}</Text>
             <Text style={styles.chipClose}>✕</Text>
           </TouchableOpacity>
         ))}
@@ -151,9 +214,9 @@ export default function FilterModal({ applied, onApply, chipsOnly, triggerOnly }
           <Text allowFontScaling={false} style={styles.filterText}>Filter</Text>
         </TouchableOpacity>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsRow}>
-          {allApplied.map(({ section, opt }) => (
+          {allApplied.map(({ section, opt, label }) => (
             <TouchableOpacity key={`${section}-${opt}`} style={styles.chip} activeOpacity={0.7} onPress={() => removeApplied(section, opt)}>
-              <Text allowFontScaling={false} style={styles.chipText}>{opt}</Text>
+              <Text allowFontScaling={false} style={styles.chipText}>{label}</Text>
               <Text style={styles.chipClose}>✕</Text>
             </TouchableOpacity>
           ))}
@@ -302,11 +365,33 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingVertical: SIZE(14)
   },
+  optionTextWrap: {
+    flex: 1,
+    paddingRight: SIZE(8)
+  },
   optionText: {
     fontFamily: 'Manrope-Regular',
     fontSize: SIZE(13),
     color: colors.subText,
-    flex: 1
+  },
+  optionDescription: {
+    fontFamily: 'Manrope-Regular',
+    fontSize: SIZE(11),
+    color: colors.textSecondary,
+    marginTop: SIZE(2)
+  },
+  groupHint: {
+    fontFamily: 'Manrope-Regular',
+    fontSize: SIZE(11),
+    color: colors.textSecondary,
+    paddingTop: SIZE(10)
+  },
+  groupHeader: {
+    fontFamily: 'Manrope-SemiBold',
+    fontSize: SIZE(12),
+    color: colors.textPrimary,
+    paddingTop: SIZE(14),
+    paddingBottom: SIZE(2)
   },
   optionTextActive: {
     fontFamily: 'Manrope-SemiBold',

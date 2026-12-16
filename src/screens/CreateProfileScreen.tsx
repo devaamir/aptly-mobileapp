@@ -16,6 +16,7 @@ import { SIZE } from '../themes/sizes';
 import AppInput from '../components/AppInput';
 import { createPatient, updatePatient } from '../services/api';
 import { useAuth } from '../context/AuthContext';
+import { consumeLoginReturn } from '../utils/loginReturn';
 
 export default function CreateProfileScreen() {
   const navigation = useNavigation();
@@ -57,7 +58,11 @@ export default function CreateProfileScreen() {
       await AsyncStorage.multiSet([['name', name], ['patientId', patientId], ['gender', genderLower], ['dateOfBirth', dateOfBirth]]);
       updateUser({ name, patientId, gender: genderLower, dateOfBirth });
       if (isEdit) goBackOrHome(navigation);
-      else { initLocation(); navigation.reset({ index: 0, routes: [{ name: 'Main' as never }] }); }
+      else {
+        initLocation();
+        // New user: back to where login was asked for (Home if nothing saved)
+        navigation.reset(consumeLoginReturn() as never);
+      }
     } catch (err: any) {
       Alert.alert('Error', err?.message || 'Failed to save profile');
     } finally {

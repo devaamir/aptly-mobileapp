@@ -13,6 +13,7 @@ import Video from 'react-native-video';
 import { RootStackParamList } from '../navigations/Navigation';
 import colors from '../themes/colors';
 import { SIZE } from '../themes/sizes';
+import { clearQrFlow } from '../utils/qrFlow';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'BookingConfirmed'>;
 
@@ -21,6 +22,11 @@ export default function BookingConfirmedScreen({ navigation, route }: Props) {
 
   const goHome = () =>
     navigation.reset({ index: 0, routes: [{ name: 'Main' }] });
+
+  // Booking done: a visitor from a clinic QR link may use the whole app now
+  useEffect(() => {
+    clearQrFlow();
+  }, []);
 
   useEffect(() => {
     // Play success chime sound

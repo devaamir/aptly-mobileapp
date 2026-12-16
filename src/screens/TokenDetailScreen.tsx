@@ -52,17 +52,21 @@ export default function TokenDetailScreen({ navigation, route }: Props) {
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const [cancelVisible, setCancelVisible] = useState(false);
 
-  const isLive = appt
-    ? (() => {
-        const _n = new Date();
-        const today = `${_n.getFullYear()}-${String(_n.getMonth() + 1).padStart(2, '0')}-${String(_n.getDate()).padStart(2, '0')}`;
-        if (appt.appointmentDate.split('T')[0] !== today) return false;
-        const nowMins = _n.getHours() * 60 + _n.getMinutes();
-        const [sh, sm] = (appt.schedule?.startTime ?? '').split(':').map(Number);
-        const [eh, em] = (appt.schedule?.stopTime ?? '').split(':').map(Number);
-        return nowMins >= sh * 60 + sm && nowMins <= eh * 60 + em;
-      })()
-    : false;
+  // Today's session state: backend (sessionStatus / isLive) first, clock only for an old backend
+  const { isLive, sessionEnded } = (() => {
+    if (!appt) return { isLive: false, sessionEnded: false };
+    const _n = new Date();
+    const today = `${_n.getFullYear()}-${String(_n.getMonth() + 1).padStart(2, '0')}-${String(_n.getDate()).padStart(2, '0')}`;
+    if (appt.appointmentDate.split('T')[0] !== today) return { isLive: false, sessionEnded: false };
+    const sched = appt.schedule;
+    if (sched?.sessionStatus === 'ended') return { isLive: false, sessionEnded: true };
+    if (sched?.isLive === true || sched?.sessionStatus === 'live') return { isLive: true, sessionEnded: false };
+    if (sched?.sessionStatus !== undefined || sched?.isLive !== undefined) return { isLive: false, sessionEnded: false };
+    const nowMins = _n.getHours() * 60 + _n.getMinutes();
+    const [sh, sm] = (sched?.startTime ?? '').split(':').map(Number);
+    const [eh, em] = (sched?.stopTime ?? '').split(':').map(Number);
+    return { isLive: nowMins >= sh * 60 + sm && nowMins <= eh * 60 + em, sessionEnded: false };
+  })();
 
   const isMyTurn =
     isLive && currentToken !== null && currentToken === appt?.tokenNumber;
@@ -159,14 +163,14 @@ export default function TokenDetailScreen({ navigation, route }: Props) {
           <View
             style={[
               styles.greenDot,
-              !isLive && { backgroundColor: colors.primaryAccent },
+              !isLive && { backgroundColor: sessionEnded ? colors.textMuted : colors.primaryAccent },
             ]}
           />
           <Text
             allowFontScaling={false}
             style={[styles.liveText, !isLive && { color: colors.textPrimary }]}
           >
-            {isLive ? 'Live' : 'Upcoming'}
+            {isLive ? 'Live' : sessionEnded ? 'Session ended' : 'Upcoming'}
           </Text>
         </View>
       </View>

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { goBackOrHome } from '../utils/goBack';
+import { isPastSessionStart } from '../utils/schedule';
 import { View, Text, TouchableOpacity, StyleSheet, StatusBar, ScrollView, Platform, Image, Alert, KeyboardAvoidingView, Modal, useWindowDimensions, ActivityIndicator } from 'react-native';
 import DateTimePicker from 'react-native-ui-datepicker';
 import dayjs from 'dayjs';
@@ -122,7 +123,8 @@ function BookAppointmentContent({ navigation, route, doctor }: Props & { doctor:
   });
   const [showCalendar, setShowCalendar] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [scheduleCache, setScheduleCache] = useState<Record<string, Schedule[]>>({});
+  // Per date: sessions + whether the doctor is on leave that day (GET /doctors/:id/schedule)
+  const [scheduleCache, setScheduleCache] = useState<Record<string, { sessions: Schedule[]; isOnLeave: boolean }>>({});
   const [scheduleFetching, setScheduleFetching] = useState(false);
   const [patients, setPatients] = useState<Patient[]>([]);
   const [showAddMember, setShowAddMember] = useState(false);
@@ -194,33 +196,62 @@ function BookAppointmentContent({ navigation, route, doctor }: Props & { doctor:
 
   const selectedDate = DAYS[selectedDay].full;
   const selectedDateStr = `${selectedDate.getFullYear()}-${String(selectedDate.getMonth() + 1).padStart(2, '0')}-${String(selectedDate.getDate()).padStart(2, '0')}`;
-  const todaySessions = scheduleCache[selectedDateStr] ?? [];
+  const todaySessions = scheduleCache[selectedDateStr]?.sessions ?? [];
+  const isOnLeave = scheduleCache[selectedDateStr]?.isOnLeave === true;
   const isToday = selectedDay === 0;
   const nowMins = new Date().getHours() * 60 + new Date().getMinutes();
-  const isSessionExpired = (s: { stopTime: string }) => {
+  /** Not bookable: clinic pressed Stop today (sessionStatus 'ended'), or today's stop time has passed. */
+  const isSessionExpired = (s: { stopTime: string; sessionStatus?: Schedule['sessionStatus'] }) => {
     if (!isToday) return false;
+    if (s.sessionStatus === 'ended') return true;
     const [eh, em] = s.stopTime.split(':').map(Number);
     return nowMins > eh * 60 + em;
   };
-  const isOpen = todaySessions.some(s => {
-    const [sh, sm] = s.startTime.split(':').map(Number);
-    const [eh, em] = s.stopTime.split(':').map(Number);
-    return nowMins >= sh * 60 + sm && nowMins <= eh * 60 + em;
-  });
+  const sessionNote = (s: Schedule, available = 'remaining') =>
+    isSessionExpired(s)
+      ? (s.sessionStatus === 'ended' ? 'Session ended' : 'Session Expired')
+      : `${s.remainingTokenCount ?? s.tokenLimit} tokens ${available}`;
+  // Header badge for the selected date. Backend sessionStatus when present; else isLive / clock.
+  const hasBackendStatus = todaySessions.some(s => !!s.sessionStatus);
+  const headerStatus: 'live' | 'not_started' | 'booking_open' | 'ended' = (() => {
+    if (hasBackendStatus) {
+      if (todaySessions.some(s => s.sessionStatus === 'live')) return 'live';
+      // 'not_started' from the backend also covers sessions whose start time is still ahead
+      if (todaySessions.some(s => s.sessionStatus === 'not_started' && isPastSessionStart({ ...s, nextDate: selectedDateStr }))) return 'not_started';
+      if (isToday && todaySessions.length > 0 && todaySessions.every(s => s.sessionStatus === 'ended')) return 'ended';
+      return 'booking_open';
+    }
+    if (isToday && todaySessions.some(s => s.isLive === true)) return 'live';
+    const inWindow = isToday && todaySessions.some(s => {
+      const [sh, sm] = s.startTime.split(':').map(Number);
+      const [eh, em] = s.stopTime.split(':').map(Number);
+      return nowMins >= sh * 60 + sm && nowMins <= eh * 60 + em;
+    });
+    return inWindow ? 'not_started' : 'booking_open';
+  })();
+  const headerBadge = {
+    live: { bg: colors.successLight, text: colors.successText, dot: colors.successDot, label: 'Live' },
+    not_started: { bg: colors.warningLight, text: colors.warningText, dot: colors.warningDot, label: 'Not Started' },
+    booking_open: { bg: '#EFF6FF', text: '#2563EB', dot: '#2563EB', label: 'Booking Open' },
+    ended: { bg: colors.backgroundGrey, text: colors.textSecondary, dot: colors.textMuted, label: 'Session ended' },
+  }[headerStatus];
 
   useEffect(() => {
     const d = DAYS[selectedDay].full;
     const dateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     if (scheduleCache[dateStr]) {
-      setSelectedSession(scheduleCache[dateStr][0]?.id ?? null);
+      const cached = scheduleCache[dateStr];
+      setSelectedSession(cached.isOnLeave ? null : cached.sessions[0]?.id ?? null);
       return;
     }
     setScheduleFetching(true);
     getDoctorSchedule(doctor.id, dateStr, clinicId ?? undefined)
       .then(res => {
-        console.log("schedule", res.data);
-        setScheduleCache(prev => ({ ...prev, [dateStr]: res.data }));
-        setSelectedSession(res.data[0]?.id ?? null);
+        const sessions = res.data ?? [];
+        // Leave: flag on the response (or on every session); missing = not on leave
+        const onLeave = res.isOnLeave === true || (sessions.length > 0 && sessions.every(x => x.isOnLeave === true));
+        setScheduleCache(prev => ({ ...prev, [dateStr]: { sessions, isOnLeave: onLeave } }));
+        setSelectedSession(onLeave ? null : sessions[0]?.id ?? null);
       })
       .catch(() => { })
       .finally(() => setScheduleFetching(false));
@@ -328,12 +359,17 @@ function BookAppointmentContent({ navigation, route, doctor }: Props & { doctor:
         <View style={styles.slotCard}>
           <Text allowFontScaling={false} style={styles.slotTime}>Loading sessions...</Text>
         </View>
+      ) : isOnLeave ? (
+        <View style={styles.slotCard}>
+          <Text allowFontScaling={false} style={styles.slotTime}>Doctor is on leave</Text>
+          <Text allowFontScaling={false} style={[styles.slotTickets, { color: colors.danger }]}>No sessions on this day. Please pick another date.</Text>
+        </View>
       ) : todaySessions.length > 0 ? (
         todaySessions.length === 1 ? (
           <View style={styles.slotCard}>
             <Text allowFontScaling={false} style={styles.slotTime}>{to12h(todaySessions[0].startTime)} - {to12h(todaySessions[0].stopTime)}</Text>
             <Text allowFontScaling={false} style={[styles.slotTickets, isSessionExpired(todaySessions[0]) && { color: colors.danger }]}>
-              {isSessionExpired(todaySessions[0]) ? 'Session Expired' : `${todaySessions[0].remainingTokenCount ?? todaySessions[0].tokenLimit} tokens remaining`}
+              {sessionNote(todaySessions[0])}
             </Text>
           </View>
         ) : (
@@ -347,7 +383,7 @@ function BookAppointmentContent({ navigation, route, doctor }: Props & { doctor:
                   <View style={styles.sessionRowInner}>
                     <Text allowFontScaling={false} style={styles.slotTime}>{to12h(s.startTime)} - {to12h(s.stopTime)}</Text>
                     <Text allowFontScaling={false} style={[styles.slotTickets, isSessionExpired(s) && { color: colors.danger }]}>
-                      {isSessionExpired(s) ? 'Session Expired' : `${s.remainingTokenCount ?? s.tokenLimit} tokens available`}
+                      {sessionNote(s, 'available')}
                     </Text>
                   </View>
                 </View>
@@ -401,9 +437,9 @@ function BookAppointmentContent({ navigation, route, doctor }: Props & { doctor:
       </View>
       <View style={styles.summaryDivider} />
       <TouchableOpacity
-        style={[styles.getTokenBtn, ((!!user && !selectedPatient) || loading || todaySessions.length === 0 || isSessionExpired(selectedSession_obj ?? { stopTime: '00:00:00' })) && styles.getTokenBtnDisabled]}
+        style={[styles.getTokenBtn, ((!!user && !selectedPatient) || loading || todaySessions.length === 0 || isOnLeave || isSessionExpired(selectedSession_obj ?? { stopTime: '00:00:00' })) && styles.getTokenBtnDisabled]}
         activeOpacity={0.8}
-        disabled={(!!user && !selectedPatient) || loading || todaySessions.length === 0 || isSessionExpired(selectedSession_obj ?? { stopTime: '00:00:00' })}
+        disabled={(!!user && !selectedPatient) || loading || todaySessions.length === 0 || isOnLeave || isSessionExpired(selectedSession_obj ?? { stopTime: '00:00:00' })}
         onPress={handleGetToken}
       >
         <Text allowFontScaling={false} style={styles.getTokenBtnText}>{loading ? 'Booking...' : 'Get Token'}</Text>
@@ -464,13 +500,20 @@ function BookAppointmentContent({ navigation, route, doctor }: Props & { doctor:
           <>
             <View style={styles.statusBar}>
               <Text allowFontScaling={false} style={styles.bookingTime} numberOfLines={1} ellipsizeMode="tail">
-                {todaySessions.length ? `Available: ${todaySessions.map(s => `${to12h(s.startTime)} - ${to12h(s.stopTime)}`).join(', ')}` : 'No sessions this day'}
+                {isOnLeave ? 'Doctor is on leave this day' : todaySessions.length ? `Available: ${todaySessions.map(s => `${to12h(s.startTime)} - ${to12h(s.stopTime)}`).join(', ')}` : 'No sessions this day'}
               </Text>
               <View style={styles.statusRight}>
-                <View style={[styles.statusBadge, !isOpen && { backgroundColor: colors.warningLight }]}>
-                  <View style={[styles.statusDot, !isOpen && { backgroundColor: colors.warningDot }]} />
-                  <Text allowFontScaling={false} style={[styles.statusText, !isOpen && { color: colors.warningText }]}>{isOpen ? 'Booking Opened' : 'Not Started'}</Text>
-                </View>
+                {isOnLeave ? (
+                  <View style={[styles.statusBadge, { backgroundColor: colors.cancelledBg }]}>
+                    <View style={[styles.statusDot, { backgroundColor: colors.cancelledDot }]} />
+                    <Text allowFontScaling={false} style={[styles.statusText, { color: colors.cancelledDot }]}>On Leave</Text>
+                  </View>
+                ) : (
+                  <View style={[styles.statusBadge, { backgroundColor: headerBadge.bg }]}>
+                    <View style={[styles.statusDot, { backgroundColor: headerBadge.dot }]} />
+                    <Text allowFontScaling={false} style={[styles.statusText, { color: headerBadge.text }]}>{headerBadge.label}</Text>
+                  </View>
+                )}
                 <DownArrowGrey width={SIZE(20)} height={SIZE(20)} />
               </View>
             </View>
@@ -485,12 +528,12 @@ function BookAppointmentContent({ navigation, route, doctor }: Props & { doctor:
                   <PrimaryButton
                     label={loading ? 'Booking...' : 'Confirm Appointment'}
                     onPress={handleGetToken}
-                    disabled={(!!user && !selectedPatient) || loading || todaySessions.length === 0 || isSessionExpired(todaySessions.find(s => s.id === selectedSession) ?? { stopTime: '00:00:00' })}
+                    disabled={(!!user && !selectedPatient) || loading || todaySessions.length === 0 || isOnLeave || isSessionExpired(todaySessions.find(s => s.id === selectedSession) ?? { stopTime: '00:00:00' })}
                     loading={loading}
                   />
                 ) : (
                   <SwipeToBook
-                    disabled={(!!user && !selectedPatient) || loading || todaySessions.length === 0 || isSessionExpired(todaySessions.find(s => s.id === selectedSession) ?? { stopTime: '00:00:00' })}
+                    disabled={(!!user && !selectedPatient) || loading || todaySessions.length === 0 || isOnLeave || isSessionExpired(todaySessions.find(s => s.id === selectedSession) ?? { stopTime: '00:00:00' })}
                     onSwipeComplete={handleGetToken}
                   />
                 )}

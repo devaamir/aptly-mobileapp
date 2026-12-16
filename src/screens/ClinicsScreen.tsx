@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { goBackOrHome } from '../utils/goBack';
 import FocusedHelmet from '../components/FocusedHelmet';
 import {
@@ -32,8 +32,11 @@ import { signalPrerenderReady } from '../utils/prerenderReady';
 import { useLocation } from '../context/LocationContext';
 import { getDistance } from '../utils/getDistance';
 import { useMetadata } from '../context/MetadataContext';
+import { toListFilters } from '../utils/listFilters';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Clinics'>;
+
+const PAGE_SIZE = 20;
 
 export default function ClinicsScreen({ navigation }: Props) {
   const { width } = useWindowDimensions();
@@ -48,47 +51,67 @@ export default function ClinicsScreen({ navigation }: Props) {
     Record<string, string[]>
   >({ specialties: [], availability: [], type: [] });
 
-  const fetchClinics = (isRefresh = false) => {
-    if (isRefresh) setRefreshing(true);
-    else setLoading(true);
-    const specialtyId = allSpecialties.find(s =>
-      appliedFilters.specialties?.includes(s.name),
-    )?.id;
-    const medicalSystemId = medicalSystems.find(s =>
-      appliedFilters.type?.includes(s.name),
-    )?.id;
-    Promise.all([
-      getClinics(1, 20, {
-        ...(location
-          ? {
-              latitude: location.latitude,
-              longitude: location.longitude,
-              radius: distance,
-            }
-          : {}),
-        ...(specialtyId ? { specialtyId } : {}),
-        ...(medicalSystemId ? { medicalSystemId } : {}),
-      }),
-      getClinics(1, 20, {
-        ...(specialtyId ? { specialtyId } : {}),
-        ...(medicalSystemId ? { medicalSystemId } : {}),
-      }),
-    ])
-      .then(([nearbyRes, fallbackRes]) => {
-        setClinics(nearbyRes.data);
-        setFallbackClinics(fallbackRes.data);
+  const [page, setPage] = useState(1);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  // Ignore responses from an older request (filters / location changed meanwhile)
+  const requestId = useRef(0);
+  const listFilters = toListFilters(appliedFilters, allSpecialties, medicalSystems);
+  // Changes only when the params actually sent change (not when metadata arrays reload)
+  const listKey = JSON.stringify(listFilters);
+
+  const fetchClinics = (pageNum = 1, isRefresh = false) => {
+    if (pageNum === 1) {
+      if (isRefresh) setRefreshing(true);
+      else setLoading(true);
+    } else {
+      setLoadingMore(true);
+    }
+    const reqId = pageNum === 1 ? ++requestId.current : requestId.current;
+    getClinics(pageNum, PAGE_SIZE, {
+      ...listFilters,
+      ...(location
+        ? {
+            latitude: location.latitude,
+            longitude: location.longitude,
+            radius: distance,
+          }
+        : {}),
+    })
+      .then(async res => {
+        if (reqId !== requestId.current) return;
+        setClinics(prev => (pageNum === 1 ? res.data : [...prev, ...res.data]));
+        setHasMore(res.pagination?.hasNextPage === true);
+        setPage(pageNum);
+        if (pageNum !== 1) return;
+        // "Explore nearest" list only when nothing is nearby
+        if (res.data.length === 0) {
+          const fb = await getClinics(1, PAGE_SIZE, listFilters).catch(() => null);
+          if (reqId === requestId.current) setFallbackClinics(fb?.data ?? []);
+        } else {
+          setFallbackClinics([]);
+        }
       })
       .catch(() => {})
       .finally(() => {
+        if (reqId !== requestId.current) return;
         setLoading(false);
         setRefreshing(false);
+        setLoadingMore(false);
         signalPrerenderReady();
       });
   };
 
+  const handleLoadMore = () => {
+    if (!loading && !loadingMore && hasMore && clinics.length > 0) {
+      fetchClinics(page + 1);
+    }
+  };
+
   useEffect(() => {
-    fetchClinics();
-  }, [location, distance, appliedFilters]);
+    fetchClinics(1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location, distance, listKey]);
 
   return (
     <SafeAreaView style={styles.container}>
@@ -160,10 +183,17 @@ export default function ClinicsScreen({ navigation }: Props) {
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
-              onRefresh={() => fetchClinics(true)}
+              onRefresh={() => fetchClinics(1, true)}
               colors={[colors.primary]}
               tintColor={colors.primary}
             />
+          }
+          onEndReached={handleLoadMore}
+          onEndReachedThreshold={0.4}
+          ListFooterComponent={
+            loadingMore ? (
+              <ActivityIndicator style={{ marginVertical: SIZE(16) }} color={colors.primary} />
+            ) : null
           }
           renderItem={({ item, index }) => {
             const isLastOdd = !isMobile && clinics.length % 2 !== 0 && index === clinics.length - 1;
@@ -176,6 +206,7 @@ export default function ClinicsScreen({ navigation }: Props) {
                   specialties={item.specialties.map((s: { name: string }) => s.name)}
                   location={item.address}
                   image={item.profilePicture}
+                  open24Hours={item.isOpen24Hours === true}
                   distance={
                     location
                       ? getDistance(location.latitude, location.longitude, item.latitude, item.longitude)
@@ -235,6 +266,7 @@ export default function ClinicsScreen({ navigation }: Props) {
                         specialties={item.specialties.map((s: { name: string }) => s.name)}
                         location={item.address}
                         image={item.profilePicture}
+                        open24Hours={item.isOpen24Hours === true}
                         distance={
                           location
                             ? getDistance(location.latitude, location.longitude, item.latitude, item.longitude)

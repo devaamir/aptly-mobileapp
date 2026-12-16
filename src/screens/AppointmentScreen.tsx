@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -21,7 +21,8 @@ import { SIZE } from '../themes/sizes';
 import { headerSidePadding } from '../utils/layout';
 import AppointmentCard from '../components/AppointmentCard';
 import DesktopNavHeader from '../components/DesktopNavHeader';
-import { getAppointments, Appointment } from '../services/api';
+import { getAppointments, Appointment, AppointmentStatusFilter } from '../services/api';
+import type { AppointmentCardStatus } from '../components/AppointmentCard';
 import { useTracking } from '../context/TrackingContext';
 const upcomingImg = require('../assets/images/appointment-upcoming.png');
 const completedImg = require('../assets/images/appointment-completed.png');
@@ -49,6 +50,45 @@ const EMPTY_CONFIG: Record<Tab, { image: any; title: string; description: string
   },
 };
 
+/** Tab → GET /appointments?status= */
+const TAB_STATUS: Record<Tab, AppointmentStatusFilter> = {
+  Upcoming: 'pending',
+  Completed: 'completed',
+  Cancelled: 'cancelled',
+};
+const PAGE_SIZE = 20;
+/** Safety cap when skipping older pending appointments to reach today's. */
+const MAX_UPCOMING_PAGES = 10;
+
+const localToday = () => {
+  const n = new Date();
+  return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`;
+};
+const apptDay = (a: Appointment) => (a.appointmentDate ?? '').split('T')[0];
+
+/**
+ * Card status. For today's pending appointments the backend decides:
+ * ended (clinic pressed Stop) → Session ended, isLive → Live,
+ * past start but not live → Starting Shortly, else Upcoming.
+ * Old backend without isLive / sessionStatus: clock window as before.
+ */
+function getListStatus(item: Appointment, today: string): AppointmentCardStatus {
+  const mapped = statusMap[item.tokenStatus] ?? 'Upcoming';
+  if (item.appointmentDate.split('T')[0] !== today || item.tokenStatus !== 'pending') return mapped;
+  const sched = item.schedule;
+  const nowMins = new Date().getHours() * 60 + new Date().getMinutes();
+  const [sh, sm] = (sched?.startTime ?? '').split(':').map(Number);
+  const [eh, em] = (sched?.stopTime ?? '').split(':').map(Number);
+  const pastStart = nowMins >= sh * 60 + (sm || 0);
+  if (sched?.sessionStatus === 'ended') return 'Ended';
+  if (sched?.isLive === true || sched?.sessionStatus === 'live') return 'Live';
+  const backendKnows = sched?.sessionStatus !== undefined || sched?.isLive !== undefined;
+  if (!backendKnows) {
+    return pastStart && nowMins <= eh * 60 + (em || 0) ? 'Live' : 'Upcoming';
+  }
+  return pastStart ? 'NotStarted' : 'Upcoming';
+}
+
 const statusMap: Record<
   string,
   'Upcoming' | 'Completed' | 'Cancelled' | 'Live'
@@ -74,38 +114,88 @@ export default function AppointmentScreen() {
   const [hasMore, setHasMore] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
 
-  const fetchPage = (p: number, reset = false) => {
+  // Current tab for the focus effect (so a tab switch doesn't re-run it → one request per switch)
+  const tabRef = useRef<Tab>('Upcoming');
+  // Ignore responses for a tab the user already left
+  const requestId = useRef(0);
+
+  /**
+   * Upcoming = pending appointments for today and later (same as the mobile app).
+   * The API has no date filter for patients and returns pending OLDEST first, so
+   * page 1 can be all past dates. Skip pages that are entirely in the past
+   * (up to MAX_UPCOMING_PAGES), then page normally.
+   */
+  const fetchUpcoming = async (startPage: number) => {
+    const today = localToday();
+    const found: Appointment[] = [];
+    let p = startPage;
+    let more = true;
+    for (let i = 0; i < MAX_UPCOMING_PAGES && more; i++, p++) {
+      const res = await getAppointments(p, PAGE_SIZE, 'pending');
+      const data = res.data ?? [];
+      found.push(...data.filter(a => apptDay(a) >= today));
+      more = res.pagination ? res.pagination.hasNextPage === true : data.length === PAGE_SIZE;
+      // Reached today or later: this page is usable, stop; scrolling loads more.
+      if (found.length > 0) {
+        p++;
+        break;
+      }
+    }
+    return { data: found, lastPage: p - 1, hasMore: more };
+  };
+
+  /** One request per tab: GET /appointments?status=pending|completed|cancelled */
+  const fetchPage = (p: number, reset = false, forTab: Tab = tabRef.current) => {
     if (p === 1) reset ? setRefreshing(true) : setLoading(true);
     else setLoadingMore(true);
-    getAppointments(p)
-      .then(res => {
-        const data = res.data;
+    const reqId = p === 1 ? ++requestId.current : requestId.current;
+    const load =
+      forTab === 'Upcoming'
+        ? fetchUpcoming(p)
+        : getAppointments(p, PAGE_SIZE, TAB_STATUS[forTab]).then(res => {
+            const data = res.data ?? [];
+            return {
+              data,
+              lastPage: p,
+              hasMore: res.pagination ? res.pagination.hasNextPage === true : data.length === PAGE_SIZE,
+            };
+          });
+    load
+      .then(({ data, lastPage, hasMore: more }) => {
+        if (reqId !== requestId.current) return;
         setAppointments(prev => (p === 1 ? data : [...prev, ...data]));
-        setHasMore(data.length === 20);
-        setPage(p);
+        setHasMore(more);
+        setPage(lastPage);
       })
+      .catch(() => {})
       .finally(() => {
+        if (reqId !== requestId.current) return;
         setLoading(false);
         setRefreshing(false);
         setLoadingMore(false);
       });
   };
 
+  const switchTab = (t: Tab) => {
+    if (t === tabRef.current) return;
+    tabRef.current = t;
+    setTab(t);
+    setAppointments([]);
+    setHasMore(true);
+    fetchPage(1, false, t);
+  };
+
   useFocusEffect(
     useCallback(() => {
       fetchPage(1);
+      // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []),
   );
 
   const _td = new Date();
   const today = `${_td.getFullYear()}-${String(_td.getMonth() + 1).padStart(2, '0')}-${String(_td.getDate()).padStart(2, '0')}`;
-  const filtered = appointments.filter(a => {
-    const mapped = statusMap[a.tokenStatus] ?? 'Upcoming';
-    if (tab === 'Upcoming') {
-      return (mapped === 'Upcoming' || mapped === 'Live') && a.appointmentDate.split('T')[0] >= today;
-    }
-    return mapped === tab;
-  });
+  // Past dates are already dropped while loading (fetchUpcoming); other tabs: as returned
+  const filtered = appointments;
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
@@ -125,9 +215,7 @@ export default function AppointmentScreen() {
           <TouchableOpacity
             key={t}
             style={styles.tab}
-            onPress={() => {
-              setTab(t);
-            }}
+            onPress={() => switchTab(t)}
             activeOpacity={0.8}
           >
             <Text
@@ -156,7 +244,7 @@ export default function AppointmentScreen() {
           showsVerticalScrollIndicator={false}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => fetchPage(1, true)} colors={[colors.primary]} tintColor={colors.primary} />}
           onEndReached={() => {
-            if (hasMore && !loadingMore) fetchPage(page + 1);
+            if (hasMore && !loadingMore && !loading) fetchPage(page + 1);
           }}
           onEndReachedThreshold={0.3}
           ListFooterComponent={
@@ -184,27 +272,7 @@ export default function AppointmentScreen() {
             const liveAppt = trackData?.appointments.find(
               a => a.id === item.id,
             );
-            const isLive = () => {
-              const _n = new Date();
-              const todayLocal = `${_n.getFullYear()}-${String(_n.getMonth() + 1).padStart(2, '0')}-${String(_n.getDate()).padStart(2, '0')}`;
-              if (
-                item.appointmentDate.split('T')[0] !== todayLocal ||
-                item.tokenStatus !== 'pending'
-              )
-                return false;
-              const nowMins =
-                new Date().getHours() * 60 + new Date().getMinutes();
-              const [sh, sm] = (item.schedule?.startTime ?? '')
-                .split(':')
-                .map(Number);
-              const [eh, em] = (item.schedule?.stopTime ?? '')
-                .split(':')
-                .map(Number);
-              return nowMins >= sh * 60 + sm && nowMins <= eh * 60 + em;
-            };
-            const status = isLive()
-              ? 'Live'
-              : statusMap[item.tokenStatus] ?? 'Upcoming';
+            const status = getListStatus(item, today);
             const liveToken = liveAppt?.tokenNumber ?? item.tokenNumber;
             const formatDate = (d: string) => {
               const dt = new Date(d);
