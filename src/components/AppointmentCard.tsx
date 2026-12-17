@@ -71,7 +71,7 @@ export default function AppointmentCard({
           ) : null}
         </View>
         <View style={styles.cardInfo}>
-          <Text allowFontScaling={false} style={styles.doctorName}>
+          <Text allowFontScaling={false} style={styles.doctorName} numberOfLines={2}>
             {hospital}
           </Text>
           <Text allowFontScaling={false} style={styles.doctorType}>
@@ -91,15 +91,19 @@ export default function AppointmentCard({
             />
           )}
         </View>
-        <Text allowFontScaling={false} style={styles.doctorName}>
+        <Text allowFontScaling={false} style={[styles.doctorName, styles.nameText]} numberOfLines={1}>
           {doctor}
         </Text>
-        <Text allowFontScaling={false} style={styles.doctorSep}>
-          |
-        </Text>
-        <Text allowFontScaling={false} style={styles.doctorType}>
-          {type}
-        </Text>
+        {type ? (
+          <>
+            <Text allowFontScaling={false} style={styles.doctorSep}>
+              |
+            </Text>
+            <Text allowFontScaling={false} style={[styles.doctorType, styles.shrinkText, { marginTop: 0 }]} numberOfLines={1}>
+              {type}
+            </Text>
+          </>
+        ) : null}
       </View>
       {status === 'Live' && (
         <View style={styles.tokenCard}>
@@ -360,7 +364,7 @@ const styles = StyleSheet.create({
   },
   appointmentTime: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     paddingHorizontal: SIZE(14),
     paddingBottom: SIZE(14),
     marginTop: SIZE(4),
@@ -370,12 +374,19 @@ const styles = StyleSheet.create({
     fontSize: SIZE(12),
     color: colors.textSecondary,
     marginRight: SIZE(4),
-  },
+    flexShrink: 0, // keep "Appointment on" on one line; the date wraps instead
+    whiteSpace: 'nowrap',
+  } as any,
   appointmentDate: {
     fontFamily: 'Manrope-Regular',
     fontSize: SIZE(12),
     color: colors.appointmentDate,
+    flexShrink: 1,
   },
+  // Lets long names / specialties end in "…" instead of breaking the row
+  shrinkText: { flexShrink: 1, minWidth: 0 },
+  // The doctor's name keeps its room (up to 65%); the specialty next to it is cut first
+  nameText: { flexShrink: 0, maxWidth: '65%' },
   cardBottom: {
     flexDirection: 'row',
     backgroundColor: colors.backgroundGrey,

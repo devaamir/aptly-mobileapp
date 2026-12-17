@@ -3,19 +3,24 @@ import { View, Text, Image, TouchableOpacity, StyleSheet } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import colors from '../themes/colors';
 import NotificationIcon from '../assets/icons/notification-icon-grey.svg';
+import BackArrow from '../assets/icons/back-arrows.svg';
 import { useAuth } from '../context/AuthContext';
 import LoginModal from './LoginModal';
 import ProfileDropdown from './ProfileDropdown';
 import { CONTENT_MAX_WIDTH } from '../utils/layout';
 
-type Props = { active?: 'Home' | 'Appointments' | 'Profile' };
+type Props = {
+  active?: 'Home' | 'Appointments' | 'Profile';
+  /** Shows a Back button before the logo (e.g. back to the QR clinic page). */
+  onBack?: () => void;
+};
 
 /**
  * Top bar for the wide web layout of screens that have no header of their own
  * (the bottom tab bar is hidden there): logo, Home / Appointments, bell and
  * profile menu. Same look as the Home header.
  */
-export default function DesktopNavHeader({ active }: Props) {
+export default function DesktopNavHeader({ active, onBack }: Props) {
   const navigation = useNavigation<any>();
   const { user } = useAuth();
   const [showLogin, setShowLogin] = useState(false);
@@ -40,6 +45,11 @@ export default function DesktopNavHeader({ active }: Props) {
     <View style={styles.wrap}>
       <View style={styles.row}>
         <View style={styles.side}>
+          {onBack && (
+            <TouchableOpacity activeOpacity={0.7} onPress={onBack} accessibilityLabel="Back" style={styles.back}>
+              <BackArrow width={22} height={22} />
+            </TouchableOpacity>
+          )}
           <TouchableOpacity activeOpacity={0.7} onPress={() => goTo('Home')} accessibilityLabel="Home">
             <Image
               source={require('../assets/images/aptly-logo3.png')}
@@ -104,6 +114,7 @@ const styles = StyleSheet.create({
   side: { flex: 1, flexDirection: 'row', alignItems: 'center' },
   sideRight: { justifyContent: 'flex-end', gap: 12 },
   logo: { height: 48, width: 126 },
+  back: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', marginRight: 8 },
   nav: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   tab: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: 12 },
   tabActive: { backgroundColor: colors.primaryLight },

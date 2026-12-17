@@ -2,6 +2,13 @@
   "buildCommand": "yarn web:build",
   "outputDirectory": "web-build",
   "installCommand": "yarn install",
+  "images": {
+    "sizes": [640],
+    "remotePatterns": [
+      { "protocol": "https", "hostname": "aptly-bucket.sgp1.cdn.digitaloceanspaces.com" }
+    ],
+    "minimumCacheTTL": 86400
+  },
   "functions": {
     "api/prerender.js": {
       "maxDuration": 30
@@ -31,7 +38,7 @@
       "destination": "/.well-known/assetlinks.json"
     },
     {
-      "source": "/((?!api/|manifest.json|sw.js|icon-192.png|icon-512.png|fonts/|sitemap.xml|robots.txt).*)",
+      "source": "/((?!api/|_vercel/|manifest.json|sw.js|icon-192.png|icon-512.png|fonts/|sitemap.xml|robots.txt).*)",
       "has": [
         {
           "type": "header",
@@ -42,7 +49,7 @@
       "destination": "/api/prerender?url=/$1"
     },
     {
-      "source": "/((?!manifest.json|sw.js|icon-192.png|icon-512.png|fonts/).*)",
+      "source": "/((?!_vercel/|manifest.json|sw.js|icon-192.png|icon-512.png|fonts/).*)",
       "destination": "/index.html"
     }
   ]

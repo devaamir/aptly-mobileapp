@@ -194,6 +194,19 @@ export interface Clinic {
   isOpen24Hours?: boolean;
   /** Only returned by GET /clinics/:id. Ordered. */
   images?: ClinicImage[];
+  /** Clinic logo. null = no logo; missing on older backends (treat as null). */
+  logo?: ClinicLogo | null;
+}
+
+export interface ClinicLogo {
+  /** Full logo, uncropped, long side max 1024px. */
+  url: string;
+  /** Always 256x256 PNG, whole logo fitted inside on a transparent background. */
+  thumbnailUrl: string;
+  /** Size of `url`, for the aspect ratio. */
+  width: number;
+  height: number;
+  updatedAt: string;
 }
 
 export interface ClinicImage {
