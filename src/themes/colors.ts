@@ -18,8 +18,8 @@ const colors = {
   textPrimary: '#1C1E22',
   textSubdued: '#494F5A',
   textDark: '#1D1E21',
-  textMuted: '#768492',
-  textSecondary: '#7E8695',
+  textMuted: '#667180', // was #768492; darker for readability (≈5:1 on white)
+  textSecondary: '#636A79', // was #7E8695; darker sub text (≈5.4:1 on white)
   borderMuted: '#E0E2E6CC',
   cardBorder: '#F1F2F4',
   cardBorderLight: '#E6E6E6',

@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useRef } from 'react';
+import React, { useState, useCallback, useRef, useEffect } from 'react';
 import {
   View,
   Text,
@@ -21,6 +21,8 @@ import { SIZE } from '../themes/sizes';
 import { headerSidePadding } from '../utils/layout';
 import AppointmentCard from '../components/AppointmentCard';
 import DesktopNavHeader from '../components/DesktopNavHeader';
+import BackArrow from '../assets/icons/back-arrows.svg';
+import { getQrFlow } from '../utils/qrFlow';
 import { getAppointments, Appointment, AppointmentStatusFilter } from '../services/api';
 import type { AppointmentCardStatus } from '../components/AppointmentCard';
 import { useTracking } from '../context/TrackingContext';
@@ -103,8 +105,22 @@ const statusMap: Record<
 
 export default function AppointmentScreen() {
   const navigation = useNavigation<Nav>();
+  // Opened from the QR clinic page's "Appointments" link: Back returns to that clinic.
+  // A normal visit (app.aptly.care) keeps the usual tabs and no Back button.
+  const rootNav = (navigation as any).getParent?.();
+  const backToClinic = (() => {
+    if (Platform.OS !== 'web' || !getQrFlow()) return false;
+    const st = rootNav?.getState?.();
+    const i = st?.routes?.findIndex((r: any) => r.name === 'Main') ?? -1;
+    return i > 0 && st.routes[i - 1].name === 'HospitalDetail';
+  })();
+  const goBackToClinic = () => rootNav?.goBack();
   const { width: screenWidth } = useWindowDimensions();
   const isDesktop = Platform.OS === 'web' && screenWidth >= 768;
+  // Cards need ~340px: 1 column on phones, 2 on tablets, 3 on wide screens
+  const MIN_CARD_WIDTH = 340;
+  const listWidth = Math.min(screenWidth, 1240) - 32;
+  const columns = Math.max(1, Math.min(3, Math.floor((listWidth + 12) / (MIN_CARD_WIDTH + 12))));
   const { trackData } = useTracking();
   const [tab, setTab] = useState<Tab>('Upcoming');
   const [appointments, setAppointments] = useState<Appointment[]>([]);
@@ -192,6 +208,15 @@ export default function AppointmentScreen() {
     }, []),
   );
 
+  // Pages mix all tabs, so one tab can get only a few cards per page. When they don't fill
+  // the screen there is nothing to scroll and "load more" never fires (worst with 3 columns),
+  // so keep loading pages until the tab has enough cards or there are no more.
+  useEffect(() => {
+    if (loading || loadingMore || refreshing || !hasMore) return;
+    if (filtered.length < columns * 4) fetchPage(page + 1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, loadingMore, refreshing, hasMore, page, tab, columns, appointments.length]);
+
   const _td = new Date();
   const today = `${_td.getFullYear()}-${String(_td.getMonth() + 1).padStart(2, '0')}-${String(_td.getDate()).padStart(2, '0')}`;
   // Past dates are already dropped while loading (fetchUpcoming); other tabs: as returned
@@ -201,12 +226,18 @@ export default function AppointmentScreen() {
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
       <StatusBar barStyle="dark-content" backgroundColor={colors.white} />
       {isDesktop ? (
-        <DesktopNavHeader active="Appointments" />
+        <DesktopNavHeader active="Appointments" onBack={backToClinic ? goBackToClinic : undefined} />
       ) : (
         <View style={styles.header}>
+          {backToClinic && (
+            <TouchableOpacity onPress={goBackToClinic} style={styles.headerBack} activeOpacity={0.7} accessibilityLabel="Back">
+              <BackArrow width={SIZE(22)} height={SIZE(22)} />
+            </TouchableOpacity>
+          )}
           <Text allowFontScaling={false} style={styles.title}>
             Appointments
           </Text>
+          {backToClinic && <View style={styles.headerBack} />}
         </View>
       )}
 
@@ -236,10 +267,15 @@ export default function AppointmentScreen() {
         />
       ) : (
         <FlatList
-          data={filtered}
-          keyExtractor={item => item.id}
-          numColumns={2}
-          columnWrapperStyle={styles.columnWrapper}
+          // numColumns can't change on the fly; a new key remounts the list when it does
+          key={`cols-${columns}`}
+          // Empty fillers complete the last row so its cards keep the same width
+          data={filtered.length % columns === 0
+            ? filtered
+            : [...filtered, ...Array.from({ length: columns - (filtered.length % columns) }, () => null as unknown as Appointment)]}
+          keyExtractor={(item, i) => item?.id ?? `filler-${i}`}
+          numColumns={columns}
+          columnWrapperStyle={columns > 1 ? styles.columnWrapper : undefined}
           contentContainerStyle={[styles.list, isDesktop && styles.listDesktop, filtered.length === 0 && styles.listEmpty]}
           showsVerticalScrollIndicator={false}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => fetchPage(1, true)} colors={[colors.primary]} tintColor={colors.primary} />}
@@ -267,8 +303,8 @@ export default function AppointmentScreen() {
               </View>
             );
           }}
-          renderItem={({ item, index }) => {
-            const isLastOdd = filtered.length % 2 !== 0 && index === filtered.length - 1;
+          renderItem={({ item }) => {
+            if (!item) return <View style={styles.gridItem} />;
             const liveAppt = trackData?.appointments.find(
               a => a.id === item.id,
             );
@@ -300,7 +336,7 @@ export default function AppointmentScreen() {
             const time = start && stop ? `${start} - ${stop}` : '';
             const date = formatDate(item.appointmentDate);
             return (
-              <View style={[styles.gridItem, isLastOdd && styles.gridItemHalf]}>
+              <View style={styles.gridItem}>
                 <TouchableOpacity
                   activeOpacity={0.9}
                   style={{ flex: 1 }}
@@ -347,6 +383,7 @@ const styles = StyleSheet.create({
     ...headerSidePadding(16),
     paddingVertical: SIZE(12),
   },
+  headerBack: { width: SIZE(32), height: SIZE(32), justifyContent: 'center' },
   title: {
     fontFamily: 'Manrope-SemiBold',
     fontSize: SIZE(16),
@@ -403,10 +440,6 @@ const styles = StyleSheet.create({
   },
   gridItem: {
     flex: 1,
-  },
-  gridItemHalf: {
-    flex: 0,
-    flexBasis: 'calc(50% - 6px)' as any,
   },
   emptyContainer: {
     flex: 1,

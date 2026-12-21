@@ -12,7 +12,7 @@ import BackArrow from '../assets/icons/back-arrows.svg';
 import ShareButton from '../components/ShareButton';
 import ArrowRight from '../assets/icons/arrow-right.svg';
 import { getDoctor, Doctor } from '../services/api';
-import { buildDoctorSchema, buildBreadcrumbSchema, doctorPageMeta, schemaToString, BASE_URL } from '../utils/seo';
+import { buildDoctorSchema, buildBreadcrumbSchema, doctorPageMeta, schemaToString, BASE_URL, ogImageUrl } from '../utils/seo';
 import BottomModal from '../components/BottomModal';
 import LocationIcon from '../assets/icons/location-icon.svg';
 
@@ -147,7 +147,10 @@ export default function DoctorDetailScreen({ navigation, route }: Props) {
         <meta name="description" content={pageMeta.description} />
         <meta property="og:title" content={pageMeta.title} />
         <meta property="og:description" content={pageMeta.description} />
-        {doctor.profilePicture && <meta property="og:image" content={doctor.profilePicture} />}
+        {/* Doctor's photo as the share preview (WhatsApp etc.) instead of the Aptly icon */}
+        {ogImageUrl(doctor.profilePicture) && <meta property="og:image" content={ogImageUrl(doctor.profilePicture)} />}
+        {ogImageUrl(doctor.profilePicture) && <meta property="og:image:alt" content={doctor.name} />}
+        {ogImageUrl(doctor.profilePicture) && <meta name="twitter:image" content={ogImageUrl(doctor.profilePicture)} />}
         <link rel="canonical" href={`${BASE_URL}/DoctorDetail?doctorId=${doctorId}`} />
         <script type="application/ld+json">{schemaToString(doctorSchema)}</script>
         <script type="application/ld+json">{schemaToString(breadcrumb)}</script>

@@ -16,7 +16,10 @@ export function startHeadDedupe() {
     if (el.tagName === 'LINK') return `link[rel="${el.getAttribute('rel')}"]`;
     const name = el.getAttribute('name');
     if (name) return `meta[name="${name}"]`;
-    return `meta[property="${el.getAttribute('property')}"]`;
+    const property = el.getAttribute('property');
+    // og:image:width / :height describe the default icon: drop them with it when a page sets its own image
+    if (property && property.startsWith('og:image')) return 'meta[property="og:image"]';
+    return `meta[property="${property}"]`;
   };
 
   const items = Array.from(document.head.querySelectorAll('[data-static-seo]')).map(el => ({

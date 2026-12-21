@@ -13,6 +13,7 @@ import {
   ScrollView,
   Linking,
   Alert,
+  Platform,
   useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -33,10 +34,11 @@ import NotificationIcon from '../assets/icons/notification-icon-grey.svg';
 import DoctorCard from '../components/DoctorCard';
 import LoginModal from '../components/LoginModal';
 import AppPromoBanner from '../components/AppPromoBanner';
+import ClinicHeaderLogo from '../components/ClinicHeaderLogo';
 import ProfileDropdown from '../components/ProfileDropdown';
 import { headerSidePadding } from '../utils/layout';
 import { useAuth } from '../context/AuthContext';
-import { buildClinicSchema, buildBreadcrumbSchema, clinicPageMeta, schemaToString, BASE_URL } from '../utils/seo';
+import { buildClinicSchema, buildBreadcrumbSchema, clinicPageMeta, schemaToString, BASE_URL, ogImageUrl } from '../utils/seo';
 import { getClinic, getDoctor } from '../services/api';
 import type { Clinic } from '../services/api';
 import { useLocation } from '../context/LocationContext';
@@ -98,6 +100,14 @@ export default function HospitalDetailScreen() {
   };
 
   const [tab, setTab] = useState<'Doctors' | 'Facilities' | 'Details'>('Doctors');
+  // Clinic logo in the QR-flow header → back to the top of this page, Doctors tab.
+  const desktopScrollRef = useRef<ScrollView>(null);
+  const mobileScrollRef = useRef<ScrollView>(null);
+  const goToClinicTop = useCallback(() => {
+    setTab('Doctors');
+    desktopScrollRef.current?.scrollTo({ y: 0, animated: true });
+    mobileScrollRef.current?.scrollTo({ y: 0, animated: true });
+  }, []);
   const [specialtiesExpanded, setSpecialtiesExpanded] = useState(false);
   const [clinic, setClinic] = useState<Clinic | null>(null);
   const [loading, setLoading] = useState(true);
@@ -463,7 +473,10 @@ export default function HospitalDetailScreen() {
         <meta name="description" content={pageMeta.description} />
         <meta property="og:title" content={pageMeta.title} />
         <meta property="og:description" content={pageMeta.description} />
-        {coverUri && <meta property="og:image" content={coverUri} />}
+        {/* Clinic photo (or first gallery photo), resized, as the share preview instead of the Aptly icon */}
+        {ogImageUrl(coverUri) && <meta property="og:image" content={ogImageUrl(coverUri)} />}
+        {ogImageUrl(coverUri) && <meta property="og:image:alt" content={displayClinic.name} />}
+        {ogImageUrl(coverUri) && <meta name="twitter:image" content={ogImageUrl(coverUri)} />}
         <link rel="canonical" href={`${BASE_URL}/c/${id}`} />
         {/* iOS Safari smart banner: opens the app on this clinic when installed */}
         <meta name="apple-itunes-app" content={`app-id=6798915670, app-argument=${BASE_URL}/c/${id}`} />
@@ -478,6 +491,18 @@ export default function HospitalDetailScreen() {
       {/* Header — full width */}
       <View style={[styles.webHeader, !isDesktop && styles.webHeaderMobile]}>
           <View style={[styles.webHeaderSide, !isDesktop && styles.webSideMobile]}>
+            {/* Opened from the clinic's QR / link: the clinic's own logo instead of Back
+                (nothing at all when the clinic has no logo). Tapping it returns to the top
+                of this clinic page, which is "home" in the QR flow. */}
+            {qrLocked && Platform.OS === 'web' && clinic?.logo?.thumbnailUrl && (
+              <ClinicHeaderLogo
+                logo={clinic.logo}
+                name={displayClinic.name}
+                height={isDesktop ? 44 : 36}
+                maxWidth={isDesktop ? 200 : 140}
+                onPress={goToClinicTop}
+              />
+            )}
             {!qrLocked && (
               <TouchableOpacity onPress={() => goBackOrHome(navigation)} style={styles.backBtn} activeOpacity={0.7} accessibilityLabel="Back">
                 <BackArrow width={SIZE(22)} height={SIZE(22)} />
@@ -485,7 +510,8 @@ export default function HospitalDetailScreen() {
             )}
           </View>
           <View style={[styles.webNav, !isDesktop && styles.webNavMobile]}>
-            {(qrLocked ? [] : (['Home', 'Appointments'] as const)).map(t => (
+            {/* QR / link landing: only Appointments (back from there returns to this clinic) */}
+            {(qrLocked ? (['Appointments'] as const) : (['Home', 'Appointments'] as const)).map(t => (
               <TouchableOpacity key={t} activeOpacity={0.7} style={[styles.webNavItem, !isDesktop && styles.webNavItemMobile]} onPress={() => goToTab(t)}>
                 <Text allowFontScaling={false} style={[styles.webNavText, !isDesktop && styles.webNavTextMobile]}>{t}</Text>
               </TouchableOpacity>
@@ -513,6 +539,7 @@ export default function HospitalDetailScreen() {
 
       {isDesktop ? (
         <ScrollView
+          ref={desktopScrollRef}
           contentContainerStyle={[styles.scrollContent, styles.scrollContentDesktop]}
           showsVerticalScrollIndicator={false}
         >
@@ -526,6 +553,7 @@ export default function HospitalDetailScreen() {
           {/* Image stays put; the sheet below scrolls over it */}
           <View style={styles.fixedImage}>{imageEl}</View>
           <ScrollView
+            ref={mobileScrollRef}
             stickyHeaderIndices={[2]}
             contentContainerStyle={styles.scrollContent}
             showsVerticalScrollIndicator={false}

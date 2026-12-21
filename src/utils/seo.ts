@@ -13,6 +13,24 @@ export const SITE_NAME = 'Aptly';
 export const BASE_URL = 'https://app.aptly.care';
 export const DEFAULT_OG_IMAGE = `${BASE_URL}/icon-512.png`;
 
+// Clinic / doctor photos are full-size uploads (often 0.5–1.5 MB). WhatsApp and others skip
+// preview images that big, so share previews use a resized copy from Vercel's image
+// optimizer (configured under "images" in vercel.json).
+const OG_IMAGE_WIDTH = 640;
+const RESIZABLE_IMAGE_HOSTS = ['aptly-bucket.sgp1.cdn.digitaloceanspaces.com'];
+
+/** Share-preview (og:image) URL for an uploaded photo */
+export function ogImageUrl(src?: string | null): string | undefined {
+  if (!src) return undefined;
+  try {
+    const { protocol, hostname } = new URL(src);
+    if (protocol !== 'https:' || !RESIZABLE_IMAGE_HOSTS.includes(hostname)) return src;
+  } catch {
+    return undefined;
+  }
+  return `${BASE_URL}/_vercel/image?url=${encodeURIComponent(src)}&w=${OG_IMAGE_WIDTH}&q=75`;
+}
+
 // ─── Page-level meta helpers ─────────────────────────────────────────────────
 
 /** Returns title + description for the Home / landing page */
