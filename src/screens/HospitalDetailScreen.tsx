@@ -32,6 +32,7 @@ import MapIcon from '../assets/icons/map-icon-blue.svg';
 import WhatsAppIcon from '../components/WhatsAppIcon';
 import NotificationIcon from '../assets/icons/notification-icon-grey.svg';
 import DoctorCard from '../components/DoctorCard';
+import { groupDoctorsByDay } from '../utils/schedule';
 import LoginModal from '../components/LoginModal';
 import AppPromoBanner from '../components/AppPromoBanner';
 import ClinicHeaderLogo from '../components/ClinicHeaderLogo';
@@ -316,22 +317,30 @@ export default function HospitalDetailScreen() {
           {displayClinic.doctors.length === 0
             ? <Text allowFontScaling={false} style={styles.emptyText}>No doctors listed.</Text>
             : (
-              <View style={twoColumnDoctors ? styles.doctorsGrid : styles.doctorsList}>
-                {displayClinic.doctors.map(doc => (
-                  <DoctorCard
-                    key={doc.id}
-                    name={doc.name}
-                    type={doc.specialties.map((s: { name: string }) => s.name).join(', ')}
-                    experience={doc.yearsOfExperience ? `${doc.yearsOfExperience} years` : ''}
-                    image={doc.profilePicture}
-                    nextSchedule={doc.nextSchedule}
-                    style={twoColumnDoctors ? styles.doctorGridItem : undefined}
-                    onPress={() => navigation.navigate('DoctorDetail', { doctorId: doc.id })}
-                    onBookPress={async () => {
-                      const res = await getDoctor(doc.id);
-                      navigation.navigate('BookAppointment', { doctor: res.data, clinicId: clinic?.id });
-                    }}
-                  />
+              <View style={styles.doctorGroups}>
+                {groupDoctorsByDay(displayClinic.doctors).map(group => (
+                  <View key={group.title}>
+                    <Text allowFontScaling={false} style={styles.doctorGroupTitle}>{group.title}</Text>
+                    <View style={twoColumnDoctors ? styles.doctorsGrid : styles.doctorsList}>
+                      {group.doctors.map(doc => (
+                        <DoctorCard
+                          key={doc.id}
+                          name={doc.name}
+                          type={doc.specialties.map((s: { name: string }) => s.name).join(', ')}
+                          experience={doc.yearsOfExperience ? `${doc.yearsOfExperience} years` : ''}
+                          image={doc.profilePicture}
+                          nextSchedule={doc.nextSchedule}
+                          isOnLeave={doc.isOnLeave === true}
+                          style={twoColumnDoctors ? styles.doctorGridItem : undefined}
+                          onPress={() => navigation.navigate('DoctorDetail', { doctorId: doc.id })}
+                          onBookPress={async () => {
+                            const res = await getDoctor(doc.id);
+                            navigation.navigate('BookAppointment', { doctor: res.data, clinicId: clinic?.id });
+                          }}
+                        />
+                      ))}
+                    </View>
+                  </View>
                 ))}
               </View>
             )
@@ -826,6 +835,13 @@ const styles = StyleSheet.create({
   },
 
   // Doctors layout
+  doctorGroups: { gap: 24 },
+  doctorGroupTitle: {
+    fontFamily: 'Manrope-SemiBold',
+    fontSize: SIZE(15),
+    color: colors.textPrimary,
+    marginBottom: 12,
+  },
   doctorsList: {
     gap: SIZE(16),
   },

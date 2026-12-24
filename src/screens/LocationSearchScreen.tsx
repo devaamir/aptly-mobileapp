@@ -127,7 +127,7 @@ export default function LocationSearchScreen({ navigation }: Props) {
             allowFontScaling={false}
             style={styles.input}
             placeholder="Search location..."
-            placeholderTextColor={colors.textSecondary}
+            placeholderTextColor={colors.placeholder}
             value={query}
             onChangeText={setQuery}
             onFocus={() => setSearchFocused(true)}

@@ -2645,7 +2645,7 @@ const styles = StyleSheet.create({
   emptyMessage: {
     fontFamily: 'Manrope-Regular',
     fontSize: SIZE(11),
-    color: '#636A79',
+    color: colors.textSecondary,
     textAlign: 'center',
     lineHeight: SIZE(15),
     maxWidth: SIZE(260),
