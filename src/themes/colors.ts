@@ -16,10 +16,11 @@ const colors = {
 
   // Text
   textPrimary: '#1C1E22',
-  textSubdued: '#494F5A',
+  textSubdued: '#3D434D',
   textDark: '#1D1E21',
-  textMuted: '#667180', // was #768492; darker for readability (≈5:1 on white)
-  textSecondary: '#636A79', // was #7E8695; darker sub text (≈5.4:1 on white)
+  textMuted: '#525B69', // lighter sub text (~7:1 on white)
+  textSecondary: '#4F5665', // sub text (~7:1 on white)
+  placeholder: '#636A79', // input hints: lighter than typed text
   borderMuted: '#E0E2E6CC',
   cardBorder: '#F1F2F4',
   cardBorderLight: '#E6E6E6',
@@ -44,7 +45,7 @@ const colors = {
   upcomingTokenBg: '#FFDEB6',
   upcomingDot: '#2E90FA',
   badgeBg: '#FDFDFD',
-  subText: '#636A79',
+  subText: '#4F5665',
   cancelledBg: '#FEF3F2',
   cancelledDot: '#B42318',
   statusBorder: '#E4E4E4',

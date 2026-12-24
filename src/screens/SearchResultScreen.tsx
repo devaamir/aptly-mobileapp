@@ -175,5 +175,5 @@ const styles = StyleSheet.create({
   emptyText: { fontFamily: 'Manrope-Regular', fontSize: SIZE(14), color: colors.textMuted, textAlign: 'center', marginTop: SIZE(40) },
   emptyContainer: { alignItems: 'center', paddingHorizontal: SIZE(32), paddingVertical: SIZE(32), gap: SIZE(10) },
   emptyTitle: { fontFamily: 'Manrope-SemiBold', fontSize: SIZE(16), color: '#1C1E22', marginTop: SIZE(8) },
-  emptyMessage: { fontFamily: 'Manrope-Regular', fontSize: SIZE(11), color: '#636A79', textAlign: 'center', lineHeight: SIZE(20) },
+  emptyMessage: { fontFamily: 'Manrope-Regular', fontSize: SIZE(11), color: colors.textSecondary, textAlign: 'center', lineHeight: SIZE(20) },
 });

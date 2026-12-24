@@ -26,7 +26,7 @@ export default function AppInput({ value, onChangeText, placeholder, prefix, foc
           value={value}
           onChangeText={onChangeText}
           placeholder={placeholder}
-          placeholderTextColor={colors.textSecondary}
+          placeholderTextColor={colors.placeholder}
           onFocus={(e) => { setInternalFocused(true); onFocus?.(e); }}
           onBlur={(e) => { setInternalFocused(false); onBlur?.(e); }}
           {...rest}
@@ -41,7 +41,7 @@ export default function AppInput({ value, onChangeText, placeholder, prefix, foc
       value={value}
       onChangeText={onChangeText}
       placeholder={placeholder}
-      placeholderTextColor={colors.textSecondary}
+      placeholderTextColor={colors.placeholder}
       onFocus={(e) => { setInternalFocused(true); onFocus?.(e); }}
       onBlur={(e) => { setInternalFocused(false); onBlur?.(e); }}
       {...rest}

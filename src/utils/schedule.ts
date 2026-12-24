@@ -120,6 +120,39 @@ export function getDoctorCardSession(doctor: Doctor): {
   return { clinic, schedule };
 }
 
+export type DoctorDayGroup = { title: string; doctors: Doctor[] };
+
+/**
+ * A clinic's doctors grouped by the day of their next session there: today,
+ * tomorrow, later days, then doctors with nothing to book (no session, or on
+ * leave today). Earliest session first within each group; empty groups are dropped.
+ */
+export function groupDoctorsByDay(doctors: Doctor[]): DoctorDayGroup[] {
+  const today = startOfDay(new Date()).getTime();
+  const groups: DoctorDayGroup[] = [
+    { title: 'Available today', doctors: [] },
+    { title: 'Available tomorrow', doctors: [] },
+    { title: 'Available later', doctors: [] },
+    { title: 'Not available now', doctors: [] },
+  ];
+  doctors
+    .map(doctor => {
+      const s = doctor.nextSchedule;
+      if (!s) return { doctor, days: Infinity, time: '' };
+      const days = Math.max(0, Math.round((getScheduleDate(s).getTime() - today) / 86400000));
+      return {
+        doctor,
+        days: doctor.isOnLeave && days === 0 ? Infinity : days,
+        time: `${s.startTime} ${s.stopTime}`,
+      };
+    })
+    .sort((a, b) => (a.days === b.days ? a.time.localeCompare(b.time) : a.days < b.days ? -1 : 1))
+    .forEach(({ doctor, days }) => {
+      groups[days === Infinity ? 3 : Math.min(days, 2)].doctors.push(doctor);
+    });
+  return groups.filter(g => g.doctors.length > 0);
+}
+
 type LatLng = { latitude: number; longitude: number } | null | undefined;
 
 /**

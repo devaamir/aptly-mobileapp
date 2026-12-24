@@ -134,7 +134,7 @@ export default function PhoneNumberScreen() {
               allowFontScaling={false}
               style={styles.input}
               placeholder="Enter phone number"
-              placeholderTextColor={colors.textSecondary}
+              placeholderTextColor={colors.placeholder}
               keyboardType="phone-pad"
               onFocus={() => setFocused(true)}
               onBlur={() => setFocused(false)}
